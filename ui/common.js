@@ -1,0 +1,252 @@
+import { t } from "./locale.js";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  createElement,
+  Palette,
+  Keyboard,
+  UserCircle,
+  Cpu,
+  Shapes,
+  KeyRound,
+  FlaskConical,
+  Volume2,
+  ImagePlus,
+  Github,
+  BarChart3,
+  CheckCheck,
+  BookMarked,
+  Languages,
+  ListEnd,
+  Link2,
+  CirclePlus,
+  Activity,
+  Archive,
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  BookOpen,
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
+  Circle,
+  CircleCheck,
+  CircleDot,
+  CircleHelp,
+  CodeXml,
+  Command,
+  Copy,
+  Ellipsis,
+  ExternalLink,
+  File,
+  FileCode2,
+  FileDiff,
+  Files,
+  Folder,
+  FolderGit2,
+  FolderOpen,
+  GitBranch,
+  GitCommitHorizontal,
+  GitCompareArrows,
+  GitPullRequest,
+  History,
+  House,
+  Layers2,
+  ListChecks,
+  ListTodo,
+  LoaderCircle,
+  Maximize2,
+  MessageSquare,
+  Monitor,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Paperclip,
+  Pencil,
+  Pin,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Settings2,
+  SlidersHorizontal,
+  Square,
+  SquareTerminal,
+  Sun,
+  Terminal,
+  Undo2,
+  Unplug,
+  X,
+} from "lucide";
+const icons = {
+  Palette,
+  Keyboard,
+  UserCircle,
+  Cpu,
+  Shapes,
+  KeyRound,
+  FlaskConical,
+  Volume2,
+  ImagePlus,
+  Github,
+  BarChart3,
+  CheckCheck,
+  BookMarked,
+  Languages,
+  ListEnd,
+  Link2,
+  CirclePlus,
+  Activity,
+  Archive,
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  BookOpen,
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
+  Circle,
+  CircleCheck,
+  CircleDot,
+  CircleHelp,
+  CodeXml,
+  Command,
+  Copy,
+  Ellipsis,
+  ExternalLink,
+  File,
+  FileCode2,
+  FileDiff,
+  Files,
+  Folder,
+  FolderGit2,
+  FolderOpen,
+  GitBranch,
+  GitCommitHorizontal,
+  GitCompareArrows,
+  GitPullRequest,
+  History,
+  House,
+  Layers2,
+  ListChecks,
+  ListTodo,
+  LoaderCircle,
+  Maximize2,
+  MessageSquare,
+  Monitor,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Paperclip,
+  Pencil,
+  Pin,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Settings2,
+  SlidersHorizontal,
+  Square,
+  SquareTerminal,
+  Sun,
+  Terminal,
+  Undo2,
+  Unplug,
+  X,
+};
+const glyphs = new Map();
+export function icon(name, size = 16) {
+  const k = name + size;
+  if (!glyphs.has(k)) {
+    const s = createElement(icons[name] || Circle);
+    s.setAttribute("width", size);
+    s.setAttribute("height", size);
+    s.setAttribute("aria-hidden", "true");
+    glyphs.set(k, s.outerHTML);
+  }
+  return glyphs.get(k);
+}
+export const $ = (s) => document.querySelector(s);
+export const $$ = (s) => [...document.querySelectorAll(s)];
+export const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+export const call = (op, data = {}) => invoke("dispatch", { op, data });
+export const providers = {
+  codex: "Codex",
+  claude: "Claude Code",
+  opencode: "OpenCode",
+  cursor: "Cursor Agent",
+};
+export const logo = (small = false) =>
+  `<span class="wave ${small ? "small" : ""}" aria-hidden="true">${[1, 2, 4, 6, 5, 3, 2, 1].map((h) => `<i style="--n:${h}"></i>`).join("")}</span>`;
+export function button(action, glyph, label, attrs = "") {
+  return `<button type="button" class="icon-button" data-action="${action}" title="${esc(t(label))}" aria-label="${esc(t(label))}" ${attrs}>${icon(glyph)}</button>`;
+}
+export function row(action, glyph, label, end = "", attrs = "") {
+  return `<button type="button" class="menu-row" data-action="${action}" ${attrs}>${icon(glyph)}<span>${esc(["space", "create", "pick-path", "switch-root", "commit-file", "commit-files", "github-open", "artifact-open"].includes(action) && attrs ? label : t(label))}</span>${end}</button>`;
+}
+export function timeAgo(ts) {
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - ts) / 60));
+  return minutes < 1
+    ? "now"
+    : minutes < 60
+      ? `${minutes}m`
+      : minutes < 1440
+        ? `${Math.floor(minutes / 60)}h`
+        : `${Math.floor(minutes / 1440)}d`;
+}
+export function toast(msg) {
+  const notice = $("#toast");
+  notice.textContent = t(String(msg));
+  notice.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => {
+    notice.hidden = true;
+  }, 5200);
+}
+export function modal(title, body, submit, label = "Save") {
+  const d = $("#dialog");
+  if (d.open) d.close();
+  d.innerHTML = `<form><header><h2>${esc(t(title))}</h2>${button("dismiss", "X", "Close")}</header><div class="dialog-body">${body}</div>${submit ? `<footer><button type="button" data-action="dismiss">${t("Cancel")}</button><button class="primary" type="submit">${esc(t(label))}</button></footer>` : ""}</form>`;
+  d.querySelector("form").onsubmit = async (e) => {
+    e.preventDefault();
+    if (!submit) return;
+    const btn = e.submitter;
+    if (btn) btn.disabled = true;
+    try {
+      await submit(Object.fromEntries(new FormData(e.target)));
+      if (d.open && d.contains(e.target)) d.close();
+    } catch (error) {
+      toast(error);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+  d.showModal();
+  return d;
+}
+export function choices(map, chosen) {
+  return Object.entries(map)
+    .map(
+      ([k, v]) =>
+        `<option value="${esc(k)}" ${chosen === k ? "selected" : ""}>${esc(v)}</option>`,
+    )
+    .join("");
+}
+export const field = (label, name, value = "", extra = "") =>
+  `<label>${esc(t(label))}<input name="${esc(name)}" value="${esc(value)}" ${extra}></label>`;

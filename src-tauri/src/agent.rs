@@ -1,0 +1,564 @@
+use crate::db::{self, arg, err, Result};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::{fs::PermissionsExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter};
+
+pub const PROVIDERS: [&str; 4] = ["codex", "claude", "opencode", "cursor"];
+pub fn validate_provider(s: &str) -> Result<()> {
+    if PROVIDERS.contains(&s) {
+        Ok(())
+    } else {
+        Err("Unknown agent".into())
+    }
+}
+pub fn search_path() -> std::ffi::OsString {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let mut paths: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|p| p.is_absolute())
+        .collect();
+    paths.extend(
+        [".local/bin", ".bun/bin", ".cargo/bin"]
+            .iter()
+            .map(|p| home.join(p)),
+    );
+    paths.extend(
+        [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ]
+        .iter()
+        .map(PathBuf::from),
+    );
+    if let Ok(items) = fs::read_dir(home.join(".nvm/versions/node")) {
+        let mut versions: Vec<_> = items.flatten().map(|e| e.path().join("bin")).collect();
+        versions.sort();
+        paths.extend(versions.into_iter().rev());
+    }
+    std::env::join_paths(paths).unwrap_or_default()
+}
+pub fn executable(db: &rusqlite::Connection, provider: &str) -> Result<PathBuf> {
+    validate_provider(provider)?;
+    let custom = db::setting(db, provider);
+    #[cfg(feature = "desktop-qa")]
+    {
+        let permitted = PathBuf::from(
+            std::env::var_os("CONDUCTOR_PRO_DATA_DIR").ok_or("QA data directory missing")?,
+        )
+        .join("fixture-agent");
+        if provider != "codex" || Path::new(&custom) != permitted {
+            return Err("QA can only run its deterministic agent fixture".into());
+        }
+    }
+    let valid = |p: &Path| {
+        p.is_absolute()
+            && p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if !custom.is_empty() {
+        let p = PathBuf::from(custom);
+        return if valid(&p) {
+            Ok(p)
+        } else {
+            Err(format!(
+                "The configured {provider} executable is unavailable"
+            ))
+        };
+    }
+    let names = if provider == "cursor" {
+        vec!["agent", "cursor-agent"]
+    } else {
+        vec![provider]
+    };
+    for name in names {
+        for dir in std::env::split_paths(&search_path()) {
+            let path = dir.join(name);
+            if valid(&path) {
+                return Ok(path);
+            }
+        }
+    }
+    Err(format!(
+        "{provider} CLI was not found. Choose its executable in Settings."
+    ))
+}
+fn cli_args(
+    provider: &str,
+    resume: Option<&str>,
+    model: &str,
+    plan: bool,
+    effort: &str,
+    prompt: &str,
+) -> Vec<String> {
+    let mut a = Vec::<String>::new();
+    let mut push = |s: &str| a.push(s.into());
+    match provider {
+        "codex" => {
+            push("--sandbox");
+            push(if plan { "read-only" } else { "workspace-write" });
+            if ["low", "medium", "high", "xhigh"].contains(&effort) {
+                push("-c");
+                push(&format!("model_reasoning_effort=\"{effort}\""))
+            }
+            push("exec");
+            if resume.is_some() {
+                push("resume")
+            }
+            push("--json");
+            if !model.is_empty() {
+                push("--model");
+                push(model)
+            }
+            if let Some(s) = resume {
+                push(s)
+            }
+            push("-");
+        }
+        "claude" => {
+            for s in [
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--permission-mode",
+                if plan { "plan" } else { "default" },
+            ] {
+                push(s)
+            }
+            if !model.is_empty() {
+                push("--model");
+                push(model)
+            }
+            if let Some(s) = resume {
+                push("--resume");
+                push(s)
+            }
+        }
+        "opencode" => {
+            for s in ["run", "--format", "json"] {
+                push(s)
+            }
+            if !model.is_empty() {
+                push("--model");
+                push(model)
+            }
+            if plan {
+                push("--agent");
+                push("plan")
+            }
+            if let Some(s) = resume {
+                push("--session");
+                push(s)
+            }
+            push("--");
+            push(prompt);
+        }
+        "cursor" => {
+            for s in ["-p", "--output-format", "stream-json"] {
+                push(s)
+            }
+            if plan {
+                push("--mode");
+                push("plan")
+            }
+            if !model.is_empty() {
+                push("--model");
+                push(model)
+            }
+            if let Some(s) = resume {
+                push("--resume");
+                push(s)
+            }
+            push("--");
+            push(prompt);
+        }
+        _ => (),
+    }
+    a
+}
+#[derive(Default)]
+pub struct Jobs(Mutex<HashMap<String, Option<i32>>>);
+impl Jobs {
+    pub fn active(&self) -> Vec<String> {
+        self.0.lock().unwrap().keys().cloned().collect()
+    }
+    pub fn cancel(self: &Arc<Self>, key: &str) -> Result<()> {
+        let pid = {
+            let mut map = self.0.lock().unwrap();
+            match map.get_mut(key) {
+                Some(slot) => match *slot {
+                    Some(p) if p > 0 => {
+                        unsafe { libc::kill(-p, libc::SIGTERM) };
+                        p
+                    }
+                    _ => {
+                        *slot = Some(-1);
+                        return Ok(());
+                    }
+                },
+                None => return Ok(()),
+            }
+        };
+        let jobs = self.clone();
+        let key = key.to_owned();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(2));
+            if jobs.0.lock().unwrap().get(&key) == Some(&Some(pid)) {
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
+        });
+        Ok(())
+    }
+    pub fn shutdown(&self) {
+        for pid in self
+            .0
+            .lock()
+            .unwrap()
+            .values()
+            .flatten()
+            .filter(|p| **p > 0)
+        {
+            unsafe { libc::kill(-*pid, libc::SIGKILL) };
+        }
+    }
+}
+#[derive(Default, Debug)]
+struct Parsed {
+    session: Option<String>,
+    messages: Vec<(String, String)>,
+}
+fn parse(provider: &str, v: &Value) -> Parsed {
+    let mut out = Parsed::default();
+    let ty = v["type"].as_str().unwrap_or("");
+    out.session = ["thread_id", "session_id", "sessionID"]
+        .iter()
+        .find_map(|key| v[*key].as_str())
+        .map(str::to_owned);
+    let mut add = |role: &str, s: Option<&str>| {
+        if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
+            out.messages.push((role.into(), s.into()))
+        }
+    };
+    match (provider, ty) {
+        ("codex", "item.completed") => {
+            let i = &v["item"];
+            match i["type"].as_str().unwrap_or("") {
+                "agent_message" => add("assistant", i["text"].as_str()),
+                "reasoning" => (),
+                "command_execution" => add("tool", i["command"].as_str()),
+                t => add("tool", Some(t)),
+            }
+        }
+        (_, "error") | ("codex", "turn.failed") => add(
+            "error",
+            v["message"]
+                .as_str()
+                .or(v["error"]["message"].as_str())
+                .or(v["error"].as_str()),
+        ),
+        ("claude" | "cursor", "assistant") => {
+            if let Some(items) = v["message"]["content"].as_array() {
+                for i in items {
+                    match i["type"].as_str() {
+                        Some("text") => add("assistant", i["text"].as_str()),
+                        Some("tool_use") => add("tool", i["name"].as_str()),
+                        _ => (),
+                    }
+                }
+            }
+        }
+        ("cursor", "tool_call") if v["subtype"] == "completed" => add(
+            "tool",
+            v["tool_call"]
+                .as_object()
+                .and_then(|o| o.keys().next().map(String::as_str)),
+        ),
+        ("opencode", "text") => add("assistant", v["part"]["text"].as_str()),
+        ("opencode", "tool_use") => add("tool", v["part"]["tool"].as_str()),
+        (_, "result") if v["is_error"] == true => add("error", v["result"].as_str()),
+        _ => (),
+    }
+    out
+}
+fn notify(app: &AppHandle, chat: &str) {
+    let _ = app.emit("chat-changed", chat);
+}
+pub fn start(app: AppHandle, data: PathBuf, jobs: Arc<Jobs>, v: &Value) -> Result<Value> {
+    let key = arg(v, "chat")?.to_owned();
+    let prompt = arg(v, "prompt")?.to_owned();
+    if prompt.len() > 96 * 1024 {
+        return Err("The prompt exceeds 96 KiB".into());
+    }
+    let db = db::open(&data)?;
+    let (root, provider, resume) = db::chat(&db, &key)?;
+    let dir = db::root(&db, &root)?;
+    let exe = executable(&db, &provider)?;
+    {
+        let mut m = jobs.0.lock().unwrap();
+        if m.contains_key(&key) {
+            return Err("This chat is already running".into());
+        }
+        m.insert(key.clone(), None);
+    }
+    let launch = (|| {
+        crate::git::checkpoint(&db, &root, &key, &dir)?;
+        let model = v["model"].as_str().unwrap_or("");
+        let effort = v["effort"].as_str().unwrap_or("");
+        let mut args = cli_args(
+            &provider,
+            resume.as_deref(),
+            model,
+            v["plan"].as_bool().unwrap_or(false),
+            effort,
+            &prompt,
+        );
+        if provider == "codex" {
+            let images = v["images"].as_array();
+            if images.is_some_and(|imgs| imgs.len() > 8) {
+                return Err("Too many images".into());
+            }
+            for image in images.into_iter().flatten() {
+                let p = image.as_str().ok_or("Invalid image")?;
+                let components: Vec<_> = p.split('/').collect();
+                if components.len() != 4
+                    || components[..2] != [".context", "attachments"]
+                    || uuid::Uuid::parse_str(components[2]).is_err()
+                    || ![
+                        "attachment.png",
+                        "attachment.jpg",
+                        "attachment.webp",
+                        "attachment.gif",
+                    ]
+                    .contains(&components[3])
+                {
+                    return Err("Invalid workspace image".into());
+                }
+                let path = dir.join(p).canonicalize().map_err(err)?;
+                if !path.starts_with(
+                    dir.canonicalize()
+                        .map_err(err)?
+                        .join(".context/attachments"),
+                ) {
+                    return Err("Image leaves workspace".into());
+                }
+                let pos = args
+                    .iter()
+                    .position(|a| a == "--json")
+                    .ok_or("Missing CLI output mode")?
+                    + 1;
+                args.splice(
+                    pos..pos,
+                    ["--image".into(), path.to_string_lossy().into_owned()],
+                );
+            }
+        }
+        let mut c = Command::new(exe);
+        c.envs(db::workspace_environment(&db, &root)?);
+        c.args(args)
+            .current_dir(&dir)
+            .process_group(0)
+            .env("PATH", search_path())
+            .env_remove("CLAUDECODE");
+        c.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut guard = jobs.0.lock().unwrap();
+        if guard.get(&key) == Some(&Some(-1)) {
+            return Err("Cancelled".into());
+        }
+        let mut child = c.spawn().map_err(err)?;
+        guard.insert(key.clone(), Some(child.id() as i32));
+        drop(guard);
+        let save = (|| {
+            let tx = db.unchecked_transaction().map_err(err)?;
+            db::add_message(&tx, &key, "user", &prompt)?;
+            tx.execute(
+                "UPDATE chats SET name=? WHERE id=? AND name='New chat'",
+                rusqlite::params![
+                    prompt
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(42)
+                        .collect::<String>(),
+                    key
+                ],
+            )
+            .map_err(err)?;
+            tx.commit().map_err(err)
+        })();
+        if let Err(e) = save {
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+            return Err(e);
+        }
+        Ok(child)
+    })();
+    let mut child = match launch {
+        Ok(c) => c,
+        Err(e) => {
+            jobs.0.lock().unwrap().remove(&key);
+            return Err(e);
+        }
+    };
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let use_stdin = matches!(provider.as_str(), "codex" | "claude");
+    thread::spawn(move || {
+        if use_stdin {
+            if let Some(mut pipe) = stdin {
+                let _ = pipe.write_all(prompt.as_bytes());
+            }
+        }
+    });
+    notify(&app, &key);
+    thread::spawn(move || {
+        let errors = thread::spawn(move || {
+            let mut r = BufReader::new(stderr);
+            let mut tail = Vec::new();
+            let mut b = [0; 2048];
+            while let Ok(n) = r.read(&mut b) {
+                if n == 0 {
+                    break;
+                }
+                tail.extend_from_slice(&b[..n]);
+                if tail.len() > 8192 {
+                    tail.drain(..tail.len() - 8192);
+                }
+            }
+            String::from_utf8_lossy(&tail).trim().to_owned()
+        });
+        let mut r = BufReader::new(stdout);
+        let mut b = Vec::new();
+        let mut spoke = false;
+        let mut oversized = false;
+        while let Ok(n) = (&mut r).take(1024 * 1024).read_until(b'\n', &mut b) {
+            if n == 0 {
+                break;
+            }
+            if b.last() != Some(&b'\n') && n == 1024 * 1024 {
+                oversized = true;
+                b.clear();
+                continue;
+            }
+            if oversized {
+                oversized = false;
+                b.clear();
+                continue;
+            }
+            if let Ok(v) = serde_json::from_slice::<Value>(&b) {
+                crate::preferences::record_usage(&db, &key, &provider, &v);
+                let e = parse(&provider, &v);
+                if let Some(session) = e.session.filter(|s| !s.starts_with('-') && s.len() < 256) {
+                    let _ = db.execute(
+                        "UPDATE chats SET remote_id=? WHERE id=?",
+                        rusqlite::params![session, key],
+                    );
+                }
+                let mut messages = e.messages;
+                if !spoke && v["type"] == "result" && v["is_error"] != true {
+                    if let Some(text) = v["result"].as_str() {
+                        messages.push(("assistant".into(), text.into()))
+                    }
+                }
+                if !messages.is_empty() {
+                    for (role, text) in messages {
+                        if role == "assistant" || role == "error" {
+                            spoke = true
+                        }
+                        let _ = db::add_message(&db, &key, &role, &text);
+                    }
+                    notify(&app, &key)
+                }
+            }
+            b.clear();
+        }
+        let exit = child.wait();
+        let diagnostic = errors.join().unwrap_or_default();
+        if !exit.as_ref().is_ok_and(|s| s.success()) || !spoke {
+            let msg = if diagnostic.is_empty() {
+                format!(
+                    "CLI finished ({}) without a further reply.",
+                    exit.map(|s| s.to_string())
+                        .unwrap_or_else(|e| e.to_string())
+                )
+            } else {
+                diagnostic
+            };
+            let _ = db::add_message(&db, &key, "system", &msg);
+        }
+        jobs.0.lock().unwrap().remove(&key);
+        let _ = app.emit("turn-finished", &key);
+        notify(&app, &key);
+    });
+    Ok(json!(true))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn resume_exact_session() {
+        let args = cli_args("codex", Some("abc"), "", false, "", "ignored");
+        assert_eq!(
+            args,
+            [
+                "--sandbox",
+                "workspace-write",
+                "exec",
+                "resume",
+                "--json",
+                "abc",
+                "-"
+            ]
+        );
+    }
+    #[test]
+    fn protocol_events() {
+        assert_eq!(
+            parse(
+                "codex",
+                &json!({"type":"thread.started","thread_id":"test"})
+            )
+            .session
+            .as_deref(),
+            Some("test")
+        );
+        for (p, v) in [
+            (
+                "codex",
+                json!({"type":"item.completed","item":{"type":"agent_message","text":"ok"}}),
+            ),
+            (
+                "claude",
+                json!({"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}),
+            ),
+            (
+                "cursor",
+                json!({"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}),
+            ),
+            ("opencode", json!({"type":"text","part":{"text":"ok"}})),
+        ] {
+            assert_eq!(
+                parse(p, &v).messages,
+                vec![("assistant".into(), "ok".into())]
+            );
+        }
+    }
+}

@@ -1,0 +1,328 @@
+use rusqlite::{params, Connection};
+use serde_json::{json, Map, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+pub type Result<T> = std::result::Result<T, String>;
+pub fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+pub fn id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+pub fn arg<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
+    v[k].as_str()
+        .filter(|x| !x.trim().is_empty())
+        .ok_or_else(|| format!("Missing {k}"))
+}
+pub fn open(dir: &Path) -> Result<Connection> {
+    let db = Connection::open(dir.join("workspace.sqlite3")).map_err(err)?;
+    db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
+    db.execute_batch("PRAGMA foreign_keys=ON;").map_err(err)?;
+    Ok(db)
+}
+pub fn init(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir).map_err(err)?;
+    let db = open(dir)?;
+    db.execute_batch("
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE IF NOT EXISTS repos(id TEXT PRIMARY KEY,name TEXT NOT NULL,path TEXT NOT NULL UNIQUE,setup TEXT DEFAULT '',action TEXT DEFAULT '');
+    CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY,name TEXT NOT NULL,pinned INTEGER DEFAULT 0,archived INTEGER DEFAULT 0,section TEXT DEFAULT '',created INTEGER DEFAULT(unixepoch()));
+    CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,space TEXT REFERENCES spaces(id),repo TEXT REFERENCES repos(id),path TEXT NOT NULL UNIQUE,branch TEXT NOT NULL,base TEXT NOT NULL,UNIQUE(space,repo));
+    CREATE TABLE IF NOT EXISTS remote_roots(id TEXT PRIMARY KEY,space TEXT UNIQUE REFERENCES spaces(id),host TEXT NOT NULL,path TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),name TEXT NOT NULL,provider TEXT DEFAULT 'codex',remote_id TEXT,created INTEGER DEFAULT(unixepoch()));
+    CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY,chat TEXT REFERENCES chats(id),role TEXT NOT NULL,body TEXT NOT NULL,created INTEGER DEFAULT(unixepoch()));
+    CREATE INDEX IF NOT EXISTS msg_chat ON messages(chat,seq);
+    CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),kind TEXT NOT NULL,path TEXT DEFAULT '',line INTEGER DEFAULT 0,body TEXT NOT NULL,done INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS github_owners(login TEXT PRIMARY KEY COLLATE NOCASE,avatar TEXT NOT NULL,checked INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS repo_prefs(repo TEXT REFERENCES repos(id),key TEXT,value TEXT NOT NULL,PRIMARY KEY(repo,key));
+    CREATE TABLE IF NOT EXISTS turn_usage(id INTEGER PRIMARY KEY,chat TEXT REFERENCES chats(id),provider TEXT,input INTEGER,output INTEGER,cost REAL,context_used INTEGER,context_max INTEGER,created INTEGER DEFAULT(unixepoch()));
+    CREATE TABLE IF NOT EXISTS chat_status(chat TEXT PRIMARY KEY REFERENCES chats(id),context_used INTEGER,context_max INTEGER,limit_used REAL,window_minutes INTEGER,auth TEXT);
+    CREATE INDEX IF NOT EXISTS usage_chat ON turn_usage(chat,id);
+    CREATE TABLE IF NOT EXISTS checkpoints(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),chat TEXT REFERENCES chats(id),tree TEXT NOT NULL,head TEXT NOT NULL,created INTEGER DEFAULT(unixepoch()));
+    ").map_err(err)
+}
+pub fn rows<P: rusqlite::Params>(db: &Connection, sql: &str, p: P) -> Result<Value> {
+    use rusqlite::types::ValueRef;
+    let mut st = db.prepare(sql).map_err(err)?;
+    let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+    let values = st
+        .query_map(p, |row| {
+            let mut m = Map::new();
+            for (i, name) in names.iter().enumerate() {
+                let val = match row.get_ref(i)? {
+                    ValueRef::Integer(n) => json!(n),
+                    ValueRef::Real(n) => json!(n),
+                    ValueRef::Text(s) => json!(String::from_utf8_lossy(s)),
+                    _ => Value::Null,
+                };
+                m.insert(name.clone(), val);
+            }
+            Ok(Value::Object(m))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(Value::Array(values))
+}
+pub fn root(db: &Connection, key: &str) -> Result<PathBuf> {
+    let path: String = db
+        .query_row("SELECT path FROM roots WHERE id=?1", [key], |r| r.get(0))
+        .map_err(err)?;
+    let p = PathBuf::from(path);
+    if !p.is_dir() {
+        return Err("Workspace directory is missing".into());
+    }
+    Ok(p)
+}
+pub fn workspace_environment(db: &Connection, key: &str) -> Result<Vec<(String, String)>> {
+    let (id,name,path,repo,base,order):(String,String,String,String,String,u32)=db.query_row(
+        "SELECT spaces.id,spaces.name,roots.path,repos.path,roots.base,spaces.rowid FROM roots JOIN repos ON repos.id=roots.repo JOIN spaces ON spaces.id=roots.space WHERE roots.id=?",
+        [key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(err)?;
+    let mut entries = vec![
+        ("CONDUCTOR_WORKSPACE_ID".into(), id),
+        ("CONDUCTOR_WORKSPACE_NAME".into(), name),
+        ("CONDUCTOR_WORKSPACE_PATH".into(), path),
+        ("CONDUCTOR_ROOT_PATH".into(), repo),
+        ("CONDUCTOR_DEFAULT_BRANCH".into(), base),
+        ("CONDUCTOR_IS_LOCAL".into(), "1".into()),
+    ];
+    if order <= 5553 {
+        entries.push((
+            "CONDUCTOR_PORT".into(),
+            (10000 + 10 * (order - 1)).to_string(),
+        ));
+    }
+    let specific:Option<String>=db.query_row("SELECT value FROM repo_prefs WHERE key='env_file' AND repo=(SELECT repo FROM roots WHERE id=?)",[key],|r|r.get(0)).ok();
+    let env = specific
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| setting(db, "env_file"));
+    if !env.is_empty() {
+        if !Path::new(&env).is_absolute() {
+            return Err("Choose an absolute environment file path".into());
+        }
+        let meta = fs::metadata(&env).map_err(err)?;
+        if !meta.is_file() || meta.len() > 65536 {
+            return Err("Environment file must be a regular file under 64 KiB".into());
+        }
+        for line in fs::read_to_string(env).map_err(err)?.lines() {
+            let l = line.trim();
+            if l.is_empty() || l.starts_with('#') {
+                continue;
+            }
+            let (k, v) = l
+                .strip_prefix("export ")
+                .unwrap_or(l)
+                .split_once('=')
+                .ok_or("Expected NAME=value in environment file")?;
+            let k = k.trim();
+            if k.is_empty()
+                || k.as_bytes()[0].is_ascii_digit()
+                || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || k.starts_with("CONDUCTOR_")
+            {
+                return Err("Invalid environment variable name".into());
+            }
+            let v = v.trim();
+            let v = v
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .or_else(|| v.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+                .unwrap_or(v);
+            entries.push((k.into(), v.into()));
+        }
+    }
+    Ok(entries)
+}
+pub fn chat(db: &Connection, key: &str) -> Result<(String, String, Option<String>)> {
+    db.query_row(
+        "SELECT root,provider,remote_id FROM chats WHERE id=?1",
+        [key],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .map_err(err)
+}
+pub fn add_message(db: &Connection, chat: &str, role: &str, body: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO messages(chat,role,body) VALUES(?,?,?)",
+        params![chat, role, body],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+pub fn setting(db: &Connection, key: &str) -> String {
+    db.query_row("SELECT value FROM settings WHERE key=?", [key], |r| {
+        r.get(0)
+    })
+    .unwrap_or_default()
+}
+pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
+    match op {
+        "state" => Ok(json!({
+            "repos":rows(db,"SELECT * FROM repos ORDER BY name",[])?,
+            "spaces":rows(db,"SELECT * FROM spaces ORDER BY pinned DESC,created DESC,rowid DESC",[])?,
+            "roots":rows(db,"SELECT id,space,repo,path,branch,base,'local' AS kind,NULL AS host FROM roots UNION ALL SELECT id,space,NULL,path,'','','ssh',host FROM remote_roots",[])?,
+            "chats":rows(db,"SELECT id,root,name,provider FROM chats ORDER BY rowid",[])?,
+            "repoPrefs":rows(db,"SELECT * FROM repo_prefs",[])?,
+            "settings":rows(db,"SELECT * FROM settings",[])?
+        })),
+        "history" => {
+            let before = v["before"].as_i64().unwrap_or(i64::MAX);
+            rows(db,"SELECT * FROM (SELECT * FROM messages WHERE chat=? AND seq<? ORDER BY seq DESC LIMIT 80) ORDER BY seq",params![arg(v,"chat")?,before])
+        }
+        "new_chat" => {
+            let key = id();
+            let provider = v["provider"].as_str().unwrap_or("codex");
+            crate::agent::validate_provider(provider)?;
+            db.execute(
+                "INSERT INTO chats(id,root,name,provider) VALUES(?,?,?,?)",
+                params![key, arg(v, "root")?, "New chat", provider],
+            )
+            .map_err(err)?;
+            Ok(json!(key))
+        }
+        "rename_chat" => {
+            db.execute(
+                "UPDATE chats SET name=? WHERE id=?",
+                params![arg(v, "name")?, arg(v, "chat")?],
+            )
+            .map_err(err)?;
+            Ok(Value::Null)
+        }
+        "space_edit" => {
+            let field = arg(v, "field")?;
+            if !["name", "pinned", "archived", "section"].contains(&field) {
+                return Err("Unknown workspace setting".into());
+            }
+            let value = match field {
+                "pinned" | "archived" => {
+                    if v["value"].as_bool() == Some(true) {
+                        "1"
+                    } else {
+                        "0"
+                    }
+                }
+                "name" => arg(v, "value")?,
+                _ => v["value"].as_str().unwrap_or(""),
+            };
+            db.execute(
+                &format!("UPDATE spaces SET {field}=? WHERE id=?"),
+                params![value, arg(v, "space")?],
+            )
+            .map_err(err)?;
+            Ok(Value::Null)
+        }
+        "repo_pref" => {
+            let k = arg(v, "key")?;
+            if ![
+                "base",
+                "prefix",
+                "env_file",
+                "icon",
+                "archive_script",
+                "run_mode",
+            ]
+            .contains(&k)
+            {
+                return Err("Unknown repository preference".into());
+            }
+            db.execute(
+                "INSERT OR REPLACE INTO repo_prefs VALUES(?,?,?)",
+                params![arg(v, "repo")?, k, v["value"].as_str().unwrap_or("")],
+            )
+            .map_err(err)?;
+            Ok(Value::Null)
+        }
+        "repo_settings" => {
+            db.execute(
+                "UPDATE repos SET setup=?,action=? WHERE id=?",
+                params![
+                    v["setup"].as_str().unwrap_or(""),
+                    v["action"].as_str().unwrap_or(""),
+                    arg(v, "repo")?
+                ],
+            )
+            .map_err(err)?;
+            Ok(Value::Null)
+        }
+        "setting" => {
+            let k = arg(v, "key")?;
+            if ![
+                "theme",
+                "language",
+                "zoom",
+                "onboarding",
+                "send_key",
+                "followup",
+                "notifications",
+                "sound",
+                "manual_order",
+                "space_order",
+                "long_paste",
+                "strip_praise",
+                "motion",
+                "usage_strip",
+                "rainbow",
+                "default_base",
+                "branch_prefix",
+                "env_file",
+                "artifacts",
+                "tools_open",
+                "model_codex",
+                "model_claude",
+                "model_cursor",
+                "model_opencode",
+                "codex",
+                "claude",
+                "cursor",
+                "opencode",
+                "model",
+                "ssh",
+                "ssh_config",
+                "location",
+                "provider",
+                "effort",
+            ]
+            .contains(&k)
+            {
+                return Err("Unknown setting".into());
+            }
+            db.execute("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![k,v["value"].as_str().unwrap_or("")]).map_err(err)?;
+            Ok(Value::Null)
+        }
+        "notes" => rows(
+            db,
+            "SELECT * FROM notes WHERE root=? ORDER BY done,rowid",
+            [arg(v, "root")?],
+        ),
+        "note_add" => {
+            let kind = arg(v, "kind")?;
+            if !["todo", "comment"].contains(&kind) {
+                return Err("Invalid note type".into());
+            }
+            db.execute(
+                "INSERT INTO notes VALUES(?,?,?,?,?,?,0)",
+                params![
+                    id(),
+                    arg(v, "root")?,
+                    kind,
+                    v["path"].as_str().unwrap_or(""),
+                    v["line"].as_i64().unwrap_or(0),
+                    arg(v, "body")?
+                ],
+            )
+            .map_err(err)?;
+            Ok(Value::Null)
+        }
+        "note_toggle" => {
+            db.execute("UPDATE notes SET done=1-done WHERE id=?", [arg(v, "id")?])
+                .map_err(err)?;
+            Ok(Value::Null)
+        }
+        _ => Err("Unknown action".into()),
+    }
+}

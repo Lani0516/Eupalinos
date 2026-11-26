@@ -1,0 +1,613 @@
+(async () => {
+  const call = (op, data = {}) =>
+    window.__TAURI_INTERNALS__.invoke("dispatch", { op, data });
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn, msg) => {
+    for (let i = 0; i < 160; i++) {
+      const got = await fn();
+      if (got) return got;
+      await delay(50);
+    }
+    throw Error(msg);
+  };
+  const el = (s) => document.querySelector(s);
+  const click = async (s) => {
+    const b = await until(() => el(s), "Missing " + s);
+    b.click();
+    await delay(90);
+  };
+  const action = async (a) => click('[data-action="' + a + '"]');
+  const text = (e, t) => {
+    e.value = t;
+    e.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const results = [];
+  const assert = (ok, n) => {
+    if (!ok) throw Error(n);
+    results.push(n);
+  };
+  try {
+    const { dir, again, remote_restart } = await call("qa_context");
+    if (remote_restart) {
+      await until(
+        () => el('[data-action="remote-dir"][data-path="src"]'),
+        "Reconnected remote project",
+      );
+      const terminals = await call("term_list");
+      assert(
+        terminals.length === 1 && terminals[0].name === "SSH · fixture",
+        "Restart reconnects the selected SSH project with one remote terminal",
+      );
+      await call("qa_done", { ok: true, results });
+      return;
+    }
+    if (again) {
+      assert(
+        Math.abs((await call("qa_zoom_value")) - 1.1) < 0.01,
+        "Actual WKWebView zoom survives relaunch",
+      );
+      await call("qa_zoom_key", { key: "0" });
+      await until(() => el("#prompt"), "Restore active chat");
+      assert(
+        el("#view").textContent.includes("Reviewed the workspace"),
+        "Relaunch reopens the saved chat and transcript",
+      );
+      const remote = (await call("state")).roots.find((r) => r.kind === "ssh");
+      await click('[data-action=space][data-id="' + remote.space + '"]');
+      await until(
+        () => el('[data-action="remote-dir"][data-path="src"]'),
+        "Reopen remote project",
+      );
+      await call("qa_done", { ok: true, results });
+      return;
+    }
+    await until(() => el(".guide-card"), "First launch opens the guide");
+    await call("qa_capture", { name: "first-run" });
+    async function choice(selector, value) {
+      const input = await until(() => el(selector), "Find " + selector);
+      input.value = value;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await delay(120);
+    }
+    await choice('[data-pref="language"]', "zh-Hant");
+    assert(
+      el(".guide-card h1").textContent.includes("設定"),
+      "First-run language switches immediately",
+    );
+    await click('[data-choice="theme"][data-value="slate"]');
+    assert(
+      document.documentElement.dataset.theme === "slate",
+      "Theme preview applies to the entire window",
+    );
+    await choice('[data-pref="language"]', "en");
+    await click('[data-x="next"]');
+    await click('[data-x="next"]');
+    await until(
+      () => el('[data-x="gh-install"]'),
+      "Detect missing gh with Homebrew",
+    );
+    await click('[data-x="gh-install"]');
+    assert(
+      (await call("qa_setup_receipt")) === "install",
+      "Setup offers the fixed Homebrew install action",
+    );
+    await call("qa_gh_state", { state: "installed" });
+    await click('[data-x="gh-refresh"]');
+    await until(() => el('[data-x="gh-login"]'), "Detect signed-out gh");
+    await click('[data-x="gh-login"]');
+    assert(
+      (await call("qa_setup_receipt")) === "login",
+      "Login delegates to the fixed gh web authentication command",
+    );
+    await call("qa_gh_state", { state: "connected" });
+    await click('[data-x="gh-refresh"]');
+    await until(
+      () => el(".gh-status")?.textContent.includes("@fixture-user"),
+      "Detect authenticated account",
+    );
+    await click('[data-x="finish"]');
+    assert(el("#experience").hidden, "Finish first-run guide");
+    const r = await call("repo_add", { path: dir + "/fixture" });
+    await call("setting", { key: "codex", value: dir + "/fixture-agent" });
+    await action("preferences");
+    await click('[data-page="agents"]');
+    await choice('[data-pref="codex"]', dir + "/fixture-agent");
+    assert(
+      (await call("providers")).find((p) => p.id === "codex")?.path ===
+        dir + "/fixture-agent",
+      "Only the deterministic fixture is executable",
+    );
+    await click('[data-page="account"]');
+    await click('[data-x="gh-refresh"]');
+    await until(
+      () => el('.pref-rail [data-page="' + r.id + '"] img')?.naturalWidth > 0,
+      "Repo owner avatar in preferences",
+    );
+    await click('[data-page="' + r.id + '"]');
+    await choice(
+      '[data-pref="repo.archive_script"]',
+      "printf 'Archive completed\\n'",
+    );
+    await click('[data-repotab="Actions"]');
+    await choice('[data-pref="repo.run_mode"]', "single");
+    assert(
+      (await call("state")).repoPrefs.some(
+        (p) => p.repo === r.id && p.key === "run_mode" && p.value === "single",
+      ),
+      "Per-repository action settings persist",
+    );
+    await click('[data-page="general"]');
+    await call("qa_capture", { name: "settings-general" });
+    assert(
+      el(".pref-main").textContent.includes("Full disk access permissions"),
+      "Full-window General includes permissions and completion controls",
+    );
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "f", metaKey: true, bubbles: true }),
+    );
+    assert(
+      document.activeElement.id === "settings-search",
+      "Command-F focuses settings search",
+    );
+    text(el("#settings-search"), "reasoning");
+    await until(
+      () => el('.pref-result[data-page="models"]'),
+      "Search matches control labels",
+    );
+    await click('.pref-result[data-page="models"]');
+    await click('[data-page="appearance"]');
+    await choice('[data-pref="zoom"]', "110");
+    await until(
+      async () =>
+        (await call("state")).settings.some(
+          (x) => x.key === "zoom" && x.value === "110",
+        ),
+      "Persist native webview zoom",
+    );
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "-", metaKey: true, bubbles: true }),
+    );
+    await until(
+      async () =>
+        (await call("state")).settings.some(
+          (x) => x.key === "zoom" && x.value === "100",
+        ),
+      "Cmd minus reduces zoom",
+    );
+    assert(
+      await call("qa_zoom_key", { key: "=" }),
+      "Native View menu handles Command-Plus",
+    );
+    await until(
+      async () =>
+        (await call("state")).settings.some(
+          (x) => x.key === "zoom" && x.value === "110",
+        ),
+      "Native menu changed webview zoom",
+    );
+    assert(
+      await call("qa_zoom_key", { key: "0" }),
+      "Native View menu handles Command-0",
+    );
+    await until(
+      async () =>
+        (await call("state")).settings.some(
+          (x) => x.key === "zoom" && x.value === "100",
+        ),
+      "Native reset restores actual size",
+    );
+    await click('[data-page="account"]');
+    await click('[data-x="gh-refresh"]');
+    const account = await call("github_status");
+    assert(
+      account.profile.login === "fixture-user" &&
+        account.repos[r.id].owner === "other-owner" &&
+        account.repos[r.id].avatar !== account.profile.avatar,
+      "Repository artwork comes from its owner, independently of the signed-in user",
+    );
+    await click('[data-x="back"]');
+    await action("create");
+    await until(() => el('[name="branch"]'), "Workspace form");
+    text(el('[name="name"]'), "Workspace navigation");
+    text(el('[name="branch"]'), "work/navigation");
+    await click("#dialog [type=submit]");
+    await until(() => el("#prompt"), "Open chat");
+    let state = await call("state");
+    const root = state.roots[0].id,
+      chat = state.chats[0].id;
+    assert(
+      state.roots[0].repo === r.id &&
+        state.roots[0].branch === "work/navigation",
+      "Create isolated worktree from UI",
+    );
+    await until(
+      () => el(".repo-toggle .portrait img"),
+      "Render owner avatar in repository sidebar",
+    );
+    const paste = new DataTransfer();
+    paste.setData("text/plain", "A".repeat(5001));
+    el("#prompt").dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: paste,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await until(() => el(".chip"), "Long paste converts to an attachment");
+    await action("remove-clip");
+    const control = (await call("state")).settings;
+    assert(
+      control.some((k) => k.key === "language" && k.value === "en"),
+      "Language choice persisted",
+    );
+    const homeSize = parseFloat(
+      getComputedStyle(document.documentElement).fontSize,
+    );
+    assert(
+      homeSize >= 15 &&
+        parseFloat(getComputedStyle(el("#composer")).paddingLeft) >= 10,
+      "Workspace has a larger base font and inset composer",
+    );
+    text(el("#prompt"), "Review the workspace navigation.");
+    await action("send");
+    await until(
+      async () =>
+        (await call("history", { chat })).some((m) => m.role === "assistant"),
+      "First CLI reply",
+    );
+    await until(
+      () => el("#view").textContent.includes("Reviewed the workspace"),
+      "Rendered Markdown",
+    );
+    assert(
+      el("#view strong")?.textContent === "workspace navigation",
+      "Render structured agent Markdown",
+    );
+    text(el("#prompt"), "Apply the change and summarize it.");
+    await action("send");
+    await until(
+      async () =>
+        (await call("history", { chat })).filter((m) => m.role === "assistant")
+          .length === 2,
+      "Resume same CLI conversation",
+    );
+    assert(
+      (await call("checkpoints", { root })).length === 2,
+      "Capture both pre-turn checkpoints",
+    );
+    await action("refresh");
+    await click('[data-action="diff"][data-path="src/navigation.ts"]');
+    await until(() => el(".code-line.add button.num"), "Review git diff");
+    await click(".code-line.add button.num");
+    text(el("[name=body]"), "Keep keyboard focus on the selected workspace.");
+    await click("#dialog [type=submit]");
+    assert(
+      (await call("notes", { root }))[0].path === "src/navigation.ts",
+      "Attach a review to a real diff line",
+    );
+    await click('[data-action="panel"][data-id="files"]');
+    await until(() => el("#file-filter"), "File search");
+    text(el("#file-filter"), "navigation");
+    await until(
+      () => el('[data-action="file"][data-path="src/navigation.ts"]'),
+      "Filter repository files",
+    );
+    await click('[data-action="file"][data-path="src/navigation.ts"]');
+    assert(
+      el(".file-code").textContent.includes("activeWorkspace"),
+      "Read changed file",
+    );
+    await action("edit-file");
+    const original = el("[name=text]").value;
+    text(
+      el("[name=text]"),
+      original + "// Preserve selection across launches.\n",
+    );
+    await click("#dialog [type=submit]");
+    assert(
+      (await call("file", { root, path: "src/navigation.ts" })).text.includes(
+        "Preserve selection",
+      ),
+      "Edit a worktree file from the UI",
+    );
+    const parallel = await call("root_add", {
+      repo: r.id,
+      name: "CLI concurrency fixture",
+      branch: "test/parallel",
+    });
+    const another = await call("new_chat", {
+      root: parallel.root,
+      provider: "codex",
+    });
+    await Promise.all(
+      [parallel.chat, another].map((chat) =>
+        call("send", { chat, prompt: "Hold this fixture turn" }),
+      ),
+    );
+    assert(
+      (await call("active")).length === 2,
+      "Two CLI sessions can execute concurrently",
+    );
+    await call("stop", { chat: parallel.chat });
+    await until(
+      async () => !(await call("active")).includes(parallel.chat),
+      "Stop first process group",
+    );
+    assert(
+      (await call("active")).includes(another),
+      "Stopping one chat preserves its sibling",
+    );
+    await call("stop", { chat: another });
+    await until(
+      async () => !(await call("active")).length,
+      "Stop second fixture",
+    );
+    await call("space_edit", {
+      space: parallel.space,
+      field: "archived",
+      value: true,
+    });
+    await action("chat");
+    await click('[data-action="panel"][data-id="changes"]');
+    await action("term-menu");
+    await action("shell");
+    await until(() => el(".xterm"), "Lazy terminal");
+    const terminal = (await call("term_list"))[0];
+    await call("term_input", {
+      id: terminal.id,
+      text: "printf 'terminal-%s\\n' ok\n",
+    });
+    await until(
+      async () =>
+        atob(
+          (await call("term_read", { id: terminal.id, offset: 0 })).data,
+        ).includes("terminal-ok"),
+      "PTY output",
+    );
+    assert(true, "Round trip through a real interactive PTY");
+    await action("term-close");
+    await click("#dialog [type=submit]");
+    await call("setting", { key: "ssh_config", value: dir + "/ssh.conf" });
+    await action("term-menu");
+    await action("ssh-form");
+    text(el("[name=host]"), "fixture");
+    await click("#dialog [type=submit]");
+    const ssh = await until(
+      async () =>
+        (await call("term_list")).find((t) => t.name === "SSH · fixture"),
+      "Start OpenSSH",
+    );
+    await call("term_input", {
+      id: ssh.id,
+      text: "printf 'ssh-%s\\n' connected\n",
+    });
+    await until(
+      async () =>
+        atob(
+          (await call("term_read", { id: ssh.id, offset: 0 })).data,
+        ).includes("ssh-connected"),
+      "SSH authenticated PTY output",
+    );
+    assert(
+      true,
+      "Verified host key and received remote shell output over loopback OpenSSH",
+    );
+    await action("term-close");
+    await click("#dialog [type=submit]");
+    const before = await call("term_list");
+    assert(before.length === 0, "Close terminal and release child");
+    await action("workspace-menu");
+    await action("pin");
+    await until(
+      () => el("#workspaces").textContent.includes("Pinned"),
+      "Pin workspace",
+    );
+    await action("workspace-menu");
+    await action("archive-toggle");
+    await action("archive");
+    await until(
+      () => el("#view").textContent.includes("Workspace navigation"),
+      "Archive list updates after the script succeeds",
+    );
+    assert(
+      (await call("state")).spaces.find((w) => w.id === state.roots[0].space)
+        .archived === 1,
+      "Archive retains workspace",
+    );
+    await click(
+      '#view [data-action="space"][data-id="' +
+        state.roots.find((r) => r.id === root).space +
+        '"]',
+    );
+    await action("workspace-menu");
+    await action("archive-toggle");
+    await click(
+      '#view [data-action="space"][data-id="' +
+        state.roots.find((r) => r.id === root).space +
+        '"]',
+    );
+    await until(() => el("#prompt"), "Restored composer");
+    state = await call("state");
+    assert(
+      state.spaces.find(
+        (w) => w.id === state.roots.find((r) => r.id === root).space,
+      )?.archived === 0,
+      "Restore archived worktree",
+    );
+    assert(
+      (await call("term_list")).some(
+        (t) => t.name === "Archive" && t.exit === 0,
+      ),
+      "Configured archive hook finished in its worktree",
+    );
+    await action("workspace-menu");
+    await action("pin");
+    await until(
+      () => el(".repo-group .space-row.selected"),
+      "Restored workspace appears below its repository",
+    );
+    await action("remote-form");
+    text(el('[name="host"]'), "fixture");
+    text(el('[name="path"]'), dir + "/remote folder's project");
+    text(el('[name="name"]'), "Remote development");
+    await click("#dialog [type=submit]");
+    await click('[data-action="remote-dir"][data-path="src"]');
+    await click('[data-action="remote-file"][data-path="src/workspace.ts"]');
+    await until(
+      () => el(".file-code")?.textContent.includes("resolveWorkspace"),
+      "Open remote file contents",
+    );
+    const remote = (await call("state")).roots.find((r) => r.kind === "ssh");
+    const rt = (await call("term_list")).find((t) => t.root === remote.id);
+    await call("term_input", {
+      id: rt.id,
+      text: "printf 'CWD=%s\\n' \"$PWD\"\n",
+    });
+    await until(
+      async () =>
+        atob((await call("term_read", { id: rt.id, offset: 0 })).data).includes(
+          "CWD=" + dir + "/remote folder's project",
+        ),
+      "Remote shell working directory",
+    );
+    assert(
+      true,
+      "SSH project browser and shell share the selected remote directory, including quotes and spaces",
+    );
+    await call("qa_capture", { name: "remote-project" });
+    await click(
+      '[data-action="space"][data-id="' +
+        state.roots.find((r) => r.id === root).space +
+        '"]',
+    );
+    await until(() => el("#prompt"), "Return to local project");
+    await until(
+      () => el('[data-action="diff"][data-path="src/navigation.ts"]'),
+      "Changes inspector restored",
+    );
+    await call("qa_capture", { name: "local-workspace" });
+    const pasteImage = new DataTransfer();
+    const data = Uint8Array.from(atob(await call("qa_sample_image")), (c) =>
+      c.charCodeAt(0),
+    );
+    pasteImage.items.add(new File([data], "image.png", { type: "image/png" }));
+    el("#prompt").dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: pasteImage,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await until(
+      () => el(".chip img")?.naturalWidth > 0,
+      "Pasted image thumbnail renders in the composer",
+    );
+    text(el("#prompt"), "Review the attached workspace preview.");
+    el("#prompt").focus();
+    await delay(240);
+    await call("qa_capture", { name: "composer" });
+    await action("remove-clip");
+    text(el("#prompt"), "");
+    const metrics = await call("usage", { chat });
+    assert(
+      metrics.total.input === 2400 && metrics.total.output === 160,
+      "Composer telemetry comes from reported CLI turns",
+    );
+    await action("gitmenu");
+    await action("github-items");
+    await until(
+      () => el("#gh-list")?.textContent.includes("Align workspace shortcuts"),
+      "Read issue list",
+    );
+    await click('[data-action="github-items"][data-kind="pr"]');
+    await until(
+      () => el("#gh-list")?.textContent.includes("Improve keyboard navigation"),
+      "Read pull requests",
+    );
+    await action("dismiss");
+    await action("preferences");
+    await click('[data-page="general"]');
+    await choice('[data-pref="send_key"]', "command");
+    await click('[data-x="back"]');
+    text(el("#prompt"), "Brief fixture turn");
+    el("#prompt").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    assert(
+      !(await call("active")).includes(chat),
+      "Enter alone respects Command-Enter preference",
+    );
+    el("#prompt").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await until(
+      async () => (await call("active")).includes(chat),
+      "Command-Enter sends",
+    );
+    text(el("#prompt"), "Queued follow-up");
+    await action("send");
+    await until(
+      async () =>
+        (await call("history", { chat })).some(
+          (m) => m.body === "Follow-up received.",
+        ),
+      "Queued follow-up delivered",
+    );
+    const ordered = (await call("history", { chat })).map((m) => m.body);
+    assert(
+      ordered.indexOf("Brief turn finished.") <
+        ordered.indexOf("Queued follow-up"),
+      "Queued follow-up starts after the active turn",
+    );
+    await action("preferences");
+    await click('[data-page="general"]');
+    await choice('[data-pref="followup"]', "interrupt");
+    await click('[data-x="back"]');
+    text(el("#prompt"), "Hold this fixture turn");
+    await action("send");
+    await until(
+      async () => (await call("active")).includes(chat),
+      "Start interruptible turn",
+    );
+    text(el("#prompt"), "Interrupt follow-up");
+    await action("send");
+    await until(
+      async () =>
+        (await call("history", { chat })).filter(
+          (m) => m.body === "Follow-up received.",
+        ).length === 2,
+      "Interrupt and continue without waiting for held CLI",
+    );
+    assert(
+      true,
+      "Interrupt mode stops the held CLI turn and sends the follow-up",
+    );
+    await call("qa_zoom_key", { key: "=" });
+    await until(
+      async () => Math.abs((await call("qa_zoom_value")) - 1.1) < 0.01,
+      "Native zoom scales the actual page",
+    );
+    const frame = await call("qa_frame");
+    assert(frame[0] > 800 && frame[1] > 500, "Native desktop window");
+    await call("qa_done", { ok: true, results, root, chat });
+  } catch (e) {
+    await call("qa_done", {
+      ok: false,
+      error: String(e),
+      stack: e.stack,
+      results,
+      view: el("#view")?.textContent?.slice(-350),
+      dialog: el("#dialog")?.textContent?.slice(-350),
+      toast: el("#toast")?.textContent,
+    });
+  }
+})();
