@@ -1,8 +1,8 @@
-# Conductor Pro 工作區工具
+# NAC 工作區工具
 
-在 Conductor Pro 聊天中，agent 可以啟動目前工作區的 Run action、讀取日誌和結束狀態、擷取測試畫面，再停止程式。截圖會以 PNG 回傳給 agent，並儲存到該 checkout 的 `.context/screenshots/`。
+在 NAC 聊天中，agent 可以啟動目前工作區的 Run action、讀取日誌和結束狀態、擷取測試畫面，再停止程式。截圖會以 PNG 回傳給 agent，並儲存到該 checkout 的 `.context/screenshots/`。
 
-## 在 Conductor Pro 聊天使用
+## 在 NAC 聊天使用
 
 桌面版在本機 Codex、Claude Code 和 OpenCode 聊天預設註冊 `conductor_pro`。同一個簽章過的 app 執行檔提供 MCP stdio 入口，使用者可沿用已安裝的 CLI 和權限設定。
 

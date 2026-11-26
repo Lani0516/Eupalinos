@@ -157,7 +157,7 @@ fn main() {
                 .write(true)
                 .open(dir.join("app.lock"))?;
             lock.try_lock_exclusive()
-                .map_err(|_| "Conductor Pro is already open with this data directory")?;
+                .map_err(|_| "NAC is already open with this data directory")?;
             db::init(&dir)?;
             app.manage(Runtime {
                 dir,
@@ -176,7 +176,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![dispatch])
         .build(tauri::generate_context!())
-        .expect("Failed to start Conductor Pro");
+        .expect("Failed to start NAC");
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             let s = app.state::<Runtime>();

@@ -4,14 +4,10 @@ pub fn install(app: &AppHandle, chinese: bool) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
     let app_menu = Submenu::with_items(
         app,
-        "Conductor Pro",
+        "NAC",
         true,
         &[
-            &PredefinedMenuItem::about(
-                app,
-                Some(l("About Conductor Pro", "關於 Conductor Pro")),
-                None,
-            )?,
+            &PredefinedMenuItem::about(app, Some(l("About NAC", "關於 NAC")), None)?,
             &MenuItem::with_id(
                 app,
                 "preferences",

@@ -206,7 +206,7 @@ function homePage() {
     })
     .join("");
   $("#view").innerHTML =
-    `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to Conductor Pro")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${L("Choose a local repository or a folder on an SSH host.", "選擇本機儲存庫或 SSH 主機上的資料夾。")}</p><div class="home-actions"><button class="primary" data-action="add-project">${icon("Plus")}${t("Add project")}</button></div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${r.id}"`)).join("")}${row("add-project", "Plus", "Add project")}` : ""}</div>`;
+    `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to NAC")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${L("Choose a local repository or a folder on an SSH host.", "選擇本機儲存庫或 SSH 主機上的資料夾。")}</p><div class="home-actions"><button class="primary" data-action="add-project">${icon("Plus")}${t("Add project")}</button></div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${r.id}"`)).join("")}${row("add-project", "Plus", "Add project")}` : ""}</div>`;
 }
 function tabs() {
   const chats = S.chats.filter((c) => c.root === S.root?.id);
@@ -1559,8 +1559,7 @@ async function boot() {
 }
 boot().catch((e) => {
   call("startup_error", { message: String(e) }).catch(() => {});
-  document.querySelector("#view").textContent =
-    "Could not open Conductor Pro: " + e;
+  document.querySelector("#view").textContent = "Could not open NAC: " + e;
   toast(e);
 });
 window.addEventListener("focus", () => {

@@ -369,29 +369,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "conductor-pro"
-version = "0.2.0"
-dependencies = [
- "base64 0.22.1",
- "cc",
- "conductor-pro-tools",
- "fs2",
- "glob",
- "libc",
- "notify",
- "portable-pty",
- "rusqlite",
- "serde",
- "serde_json",
- "shell-words",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tempfile",
- "uuid",
-]
-
-[[package]]
 name = "conductor-pro-tools"
 version = "0.1.0"
 dependencies = [
@@ -2163,6 +2140,29 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nac"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "cc",
+ "conductor-pro-tools",
+ "fs2",
+ "glob",
+ "libc",
+ "notify",
+ "portable-pty",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

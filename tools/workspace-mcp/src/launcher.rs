@@ -15,7 +15,7 @@ pub fn launch(provider: &str) -> ExitCode {
     match start(provider) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("Conductor Pro tools: {error}");
+            eprintln!("NAC tools: {error}");
             ExitCode::FAILURE
         }
     }
