@@ -43,9 +43,9 @@ npm ci
 npm test
 npm run test:desktop
 npm run package:mac
-python3 scripts/measure-macos.py "release/Conductor Pro.app"
+python3 scripts/measure-macos.py "release/NAC.app"
 ```
 
 桌面驗收保留 `.context/last-qa-path` 指向本次 fixture。其 `first-pass`、`second-pass`、`result.json` 分別記錄首輪、重開本機聊天、重連 SSH 的斷言。驗收產生的 PNG 直接取自測試 app 自己的 WKWebView，可見內容為測試資料。
 
-SSH 工作流參考 VS Code Remote SSH 的「選主機、開啟遠端資料夾、終端放在同一工作目錄」體驗。本版使用系統 OpenSSH 連線及 multiplexing，遠端不需要安裝 Conductor Pro 常駐服務。[VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) · [OpenSSH 連線設定](https://man.openbsd.org/ssh_config)
+SSH 工作流參考 VS Code Remote SSH 的「選主機、開啟遠端資料夾、終端放在同一工作目錄」體驗。本版使用系統 OpenSSH 連線及 multiplexing，遠端不需要安裝 NAC 常駐服務。[VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) · [OpenSSH 連線設定](https://man.openbsd.org/ssh_config)

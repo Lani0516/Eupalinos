@@ -1,13 +1,15 @@
-# Conductor Pro
+# NAC — Not Another Conductor
+
+<img src="src-tauri/icons/nac.svg" alt="NAC 的全音符標誌" width="96" height="96" />
 
 以 Rust、Tauri 2 和 macOS 系統 WebKit 製作的本機開發工作區。每個本機工作區有獨立的 Git worktree，可以同時跑多個 CLI 聊天。SSH 專案從同一條已驗證連線提供遠端檔案樹和互動式終端。
 
 ## 開啟應用程式
 
-Apple Silicon 版本 0.2.0 的應用程式與 ZIP 放在本機的 `release/`。這個資料夾是打包產物，已列入 `.gitignore`。全新 clone 後，在該 checkout 依序執行 `npm ci` 和 `npm run package:mac` 即可產生兩個檔案。打包後可以從 Finder 開啟，也可以在專案根目錄執行以下命令。
+Apple Silicon 版本會在本機的 `release/` 產生 `NAC.app` 與 `NAC-macOS-arm64.zip`。這個資料夾是打包產物，已列入 `.gitignore`。全新 clone 後，在該 checkout 依序執行 `npm ci` 和 `npm run package:mac` 即可產生兩個檔案。打包後可以從 Finder 開啟，也可以在專案根目錄執行以下命令。
 
 ```sh
-open "release/Conductor Pro.app"
+open "release/NAC.app"
 ```
 
 - **本機專案**：在側欄的 **My workspaces** 列移入游標或以 Tab 聚焦，按右側的 **＋**。於左上角選 **Local**，挑選已加入的儲存庫，或用 **Open a folder…** 開啟至少有一次 commit 的 Git 儲存庫，再選工作區名稱、分支起點及 agent。點選 **My workspaces** 可收合或展開整份清單。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
@@ -48,7 +50,7 @@ GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的�
 | 終端 | 有真正的 PTY，支援互動輸入、ANSI、調整大小、多分頁與放大。每個 PTY 暫存最近 256 KiB，前端終端保留 1,500 行 scrollback。 |
 | 外觀與快捷鍵 | 可調整配色、語言、縮放、動態效果、用量列與輸入框焦點外框，也可拖曳三欄寬度與終端高度。⌘K 搜尋、⌘N 建工作區、⌘T 開 chat、⌘R 執行／停止 action、⌘/ 顯示快捷鍵。 |
 
-正式版資料位置是 `~/Library/Application Support/dev.conductorpro.desktop/`。SQLite 保存專案、聊天和設定，`worktrees/` 存放本機 checkout。SSH 檔案在使用者展開或點選時讀取，OpenSSH 控制 socket 存於僅限目前使用者的暫存目錄。首次開啟不會匯入 Conductor 既有的資料。
+從 Conductor Pro 更新到 NAC 時會沿用原本的 Bundle ID 和資料目錄 `~/Library/Application Support/dev.conductorpro.desktop/`。SQLite 保存專案、聊天和設定，`worktrees/` 存放本機 checkout。SSH 檔案在使用者展開或點選時讀取，OpenSSH 控制 socket 存於僅限目前使用者的暫存目錄。首次開啟不會匯入 Conductor 既有的資料。
 
 ## 建置與驗證
 

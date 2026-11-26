@@ -200,7 +200,7 @@ export const providers = {
 };
 export function logo(small = false) {
   const size = small ? 16 : 36;
-  return `<svg class="orchestra-mark" width="${size}" height="${size}" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><use href="./orchestra.svg#notehead"></use></svg>`;
+  return `<svg class="nac-mark" width="${size}" height="${size}" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><use href="./nac.svg#notehead"></use></svg>`;
 }
 export function button(action, glyph, label, attrs = "") {
   return `<button type="button" class="icon-button" data-action="${action}" title="${esc(t(label))}" aria-label="${esc(t(label))}" ${attrs}>${icon(glyph)}</button>`;

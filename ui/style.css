@@ -176,7 +176,7 @@ svg {
   font-size: 14px;
   font-weight: 600;
 }
-.orchestra-mark {
+.nac-mark {
   display: inline-block;
   flex: none;
   color: var(--accent);
@@ -402,7 +402,7 @@ kbd,
   margin: 9px 0 20px;
   line-height: 1.55;
 }
-.page .orchestra-mark {
+.page .nac-mark {
   margin-bottom: 22px;
 }
 .page-head {

@@ -1,4 +1,4 @@
-# Zephium、Terax 與 Conductor Pro 的桌面架構
+# Zephium、Terax 與 NAC 的桌面架構
 
 研究日期為 2026-11-26。本機為 Apple Silicon M1 Pro、macOS 27.3。以下分別標示發行檔、安裝內容、上游實驗與本專案量測。原始碼連結固定到查核時的版本。
 
@@ -29,7 +29,7 @@ Tauri 在原生行程內處理視窗、作業系統操作與 IPC。Web 介面把
 - **控制啟動依賴。** Vite 把 AI provider SDK、編輯器及語言模組分成可延後載入的 chunks，刻意安排共用 helper，以免小功能間接拉入大型套件。Rust release 使用 fat LTO 和 size optimization。兩者降低的分別是啟動時要解析的 JS 與發行檔原生程式碼大小。[Vite 配置](https://github.com/crynta/terax-ai/blob/1fdbc50e53b3ac53db3ba80057805a2d54258545/vite.config.ts) · [Rust 配置](https://github.com/crynta/terax-ai/blob/1fdbc50e53b3ac53db3ba80057805a2d54258545/src-tauri/Cargo.toml)
 - **較新的實作。** 在另一個固定 revision，終端改用 Ghostty WASM 模型與每視窗共用的 WebGPU canvas。該版按變動列上傳、合併背景 PTY 通知，並對資料佇列實施背壓。上游在 M4 測十個 20 Hz spinner，IPC 約由每秒 345 次降至 55 次；靜止且有焦點的終端約 0.24% CPU。獨立 WASM 配置量、整個視窗的 footprint、Windows/Linux 的表現需要各自量測。這些數字屬於新架構的上游實驗。[資源架構與量測方法](https://github.com/crynta/terax-ai/blob/952419f9e56523df4235a09915973859d559c6d3/docs/architecture/ghostty-resource-efficiency.md) · [PTY 佇列](https://github.com/crynta/terax-ai/blob/952419f9e56523df4235a09915973859d559c6d3/src-tauri/src/modules/pty/queue.rs)
 
-## Conductor Pro 的取捨
+## NAC 的取捨
 
 | 做法 | 對這個專案的影響 |
 |---|---|

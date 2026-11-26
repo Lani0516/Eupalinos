@@ -253,10 +253,7 @@ export function createSettings(ctx) {
           form(
             "language",
             t("Language"),
-            L(
-              "Choose the display language for Conductor Pro.",
-              "選擇 Conductor Pro 的介面語言。",
-            ),
+            L("Choose the display language for NAC.", "選擇 NAC 的介面語言。"),
             "system",
             languages(),
           ) +
@@ -310,7 +307,7 @@ export function createSettings(ctx) {
           line(
             L("GitHub authentication", "GitHub 認證"),
             L(
-              "Conductor Pro uses the active github.com account in gh. Credentials stay with GitHub CLI.",
+              "NAC uses the active github.com account in gh. Credentials stay with GitHub CLI.",
               "沿用 gh 目前的 github.com 帳號，憑證由 GitHub CLI 管理。",
             ),
             command("gh-refresh", L("Check connection", "檢查連線")),
@@ -762,7 +759,7 @@ export function createSettings(ctx) {
     ];
     const body =
       step === 0
-        ? `<p>${L("Choose how Conductor Pro looks on this Mac.", "選擇在這台 Mac 上使用的語言和配色。")}</p>${line(t("Language"), "", select("language", val("language", "system"), languages(), t("Language")))}<h3>${t("Theme")}</h3>${choiceCards("theme", themes(), val("theme", "system"))}`
+        ? `<p>${L("Choose how NAC looks on this Mac.", "選擇在這台 Mac 上使用的語言和配色。")}</p>${line(t("Language"), "", select("language", val("language", "system"), languages(), t("Language")))}<h3>${t("Theme")}</h3>${choiceCards("theme", themes(), val("theme", "system"))}`
         : step === 1
           ? `<div class="tour-preview" aria-hidden="true"><div><b>${icon("FolderGit2", 15)} orbit</b><i></i><i></i></div><div><i></i><i></i><i></i><span></span></div><div><b>${icon("Files", 13)}</b><i></i><i></i><b>${icon("Terminal", 13)}</b></div></div>
     ${[

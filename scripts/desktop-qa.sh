@@ -9,7 +9,7 @@ mkdir -p "$qa_dir/fixture/src"
 echo 'export const activeWorkspace = "first";' > "$qa_dir/fixture/src/navigation.ts"
 cp tests/serve-workspace-preview.py "$qa_dir/fixture/"
 cat > "$qa_dir/fixture/workspace-preview.html" <<'HTML'
-<!doctype html><meta charset="utf-8"><title>Conductor Pro workspace test</title>
+<!doctype html><meta charset="utf-8"><title>NAC workspace test</title>
 <style>body{margin:48px;background:#173237;color:white;font:24px system-ui}output{display:block;width:max-content;background:#b6efcd;color:#12372e;padding:14px 20px}</style>
 <h1>Workspace test</h1><output>Loading</output>
 <script>document.querySelector("output").textContent = "Test app is running";</script>
@@ -47,9 +47,10 @@ printf '#!/bin/sh\nexit 99\n' > "$qa_dir/fixture-bin/brew"
 chmod 700 "$qa_dir/fixture-bin/brew"
 git -C "$qa_dir/fixture" remote add origin https://github.com/other-owner/fixture.git
 # A separate bundle name and ID isolate both SQLite and the WKWebView data store.
-npx --no-install tauri build --bundles app --features desktop-qa --config '{"identifier":"dev.conductorpro.qa","productName":"Conductor Pro QA"}'
-qa_app="$PWD/src-tauri/target/release/bundle/macos/Conductor Pro QA.app"
-qa_exec="$qa_app/Contents/MacOS/conductor-pro"
+npx --no-install tauri build --bundles app --features desktop-qa --config '{"identifier":"dev.conductorpro.qa","productName":"NAC QA"}'
+qa_app="$PWD/src-tauri/target/release/bundle/macos/NAC QA.app"
+qa_binary=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$qa_app/Contents/Info.plist")
+qa_exec="$qa_app/Contents/MacOS/$qa_binary"
 qa_pid=""
 finish(){ if [[ -n "$qa_pid" ]]; then kill "$qa_pid" 2>/dev/null || true; fi; }
 python3 tests/loopback-ssh.py "$qa_dir" >"$qa_dir/ssh.log" 2>&1 &

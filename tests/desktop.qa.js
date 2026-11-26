@@ -107,6 +107,15 @@
     );
     await click('[data-x="finish"]');
     assert(el("#experience").hidden, "Finish first-run guide");
+    assert(
+      document.title === "NAC" &&
+        el(".page h1")?.textContent === "Welcome to NAC",
+      "NAC is the desktop and home page name",
+    );
+    await until(
+      () => el(".page .nac-mark use")?.getBBox().width > 0,
+      "NAC logo renders from the bundled SVG",
+    );
     const r = await call("repo_add", { path: dir + "/fixture" });
     await call("setting", { key: "codex", value: dir + "/fixture-agent" });
     await action("preferences");

@@ -56,7 +56,7 @@ def measure(bundle, seconds, fixture=None):
     binary = bundle / "Contents/MacOS" / plistlib.loads((bundle / "Contents/Info.plist").read_bytes())["CFBundleExecutable"]
     if any(name == str(binary) for _, name in processes()):
         raise RuntimeError("Close the measured instance before starting a benchmark")
-    with tempfile.TemporaryDirectory(prefix="conductor-pro-bench-") as temp:
+    with tempfile.TemporaryDirectory(prefix="nac-bench-") as temp:
         if fixture:
             # Import only a disposable desktop QA profile. Always open a local chat.
             if not (fixture / "first-pass").is_file() or not (fixture / "fixture-agent").is_file():

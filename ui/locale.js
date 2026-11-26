@@ -86,7 +86,7 @@ const words = {
   "Add repository": "加入儲存庫",
   "Archived workspaces": "已封存的工作區",
   Workspaces: "工作區",
-  "Welcome to Conductor Pro": "歡迎使用 Conductor Pro",
+  "Welcome to NAC": "歡迎使用 NAC",
   "Recent workspaces": "最近的工作區",
   Repository: "儲存庫",
   Branch: "分支",

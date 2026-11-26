@@ -37,7 +37,7 @@ fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 fn command(script: &str, args: &[&str]) -> String {
-    let mut cmd = format!("exec /bin/sh -c {} conductor-pro", quote(script));
+    let mut cmd = format!("exec /bin/sh -c {} nac", quote(script));
     for arg in args {
         cmd.push(' ');
         cmd.push_str(&quote(arg));
