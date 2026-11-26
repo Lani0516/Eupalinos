@@ -215,7 +215,25 @@
       "Repository artwork comes from its owner, independently of the signed-in user",
     );
     await click('[data-x="back"]');
-    await action("create");
+    const toggle = '[data-action="repo-toggle"][data-id="my-workspaces"]';
+    await click(toggle);
+    assert(
+      el(toggle).getAttribute("aria-expanded") === "false" &&
+        el("#workspace-projects").hidden,
+      "My workspaces collapses the whole project list",
+    );
+    el(toggle).focus();
+    assert(
+      getComputedStyle(el('.workspace-heading [data-action="add-project"]'))
+        .opacity === "1",
+      "The add-project control is visible with keyboard focus on the workspace heading",
+    );
+    await click('.workspace-heading [data-action="add-project"]');
+    assert(
+      el("#picker-location").value === "local",
+      "The shared project picker starts on Local",
+    );
+    await click('[data-pick="repo"][data-value="' + r.id + '"]');
     await until(() => el('[name="branch"]'), "Workspace form");
     text(el('[name="name"]'), "Workspace navigation");
     text(el('[name="branch"]'), "work/navigation");
@@ -455,11 +473,114 @@
       () => el(".repo-group .space-row.selected"),
       "Restored workspace appears below its repository",
     );
-    await action("remote-form");
-    text(el('[name="host"]'), "fixture");
-    text(el('[name="path"]'), dir + "/remote folder's project");
-    text(el('[name="name"]'), "Remote development");
-    await click("#dialog [type=submit]");
+    const projectPath = dir + "/picker-home/Projects/remote folder's project";
+    const pick = (a) => click('#project-picker [data-pick="' + a + '"]');
+    const pickHost = (s) => click('[data-pick="host"][data-value="' + s + '"]');
+    const pickFolder = (s) =>
+      click('.picker-list [data-pick="folder"][data-value="' + s + '"]');
+    async function remotePicker() {
+      await click('.workspace-heading [data-action="add-project"]');
+      await choice("#picker-location", "remote");
+      await until(
+        () => el('[data-pick="host"][data-value="fixture"]'),
+        "Read included SSH hosts",
+      );
+    }
+    await remotePicker();
+    assert(
+      !el('[data-pick="host"][data-value="*"]') &&
+        el('[data-pick="host"][data-value="build-mac"]'),
+      "The picker lists concrete aliases from an included SSH config",
+    );
+    await call("qa_capture", { name: "project-hosts" });
+    text(el("#picker-search"), "dev@offline-fixture");
+    await pickHost("dev@offline-fixture");
+    await until(
+      () => el('[data-pick="retry"]') && !el('[data-pick="retry"]').hidden,
+      "Show SSH connection failure",
+    );
+    await pick("retry");
+    await until(
+      () => el('[data-pick="retry"]') && !el('[data-pick="retry"]').hidden,
+      "Retry the typed SSH destination",
+    );
+    await pick("hosts");
+    await pickHost("confirm-host");
+    await until(
+      () => el("#picker-auth .xterm-helper-textarea"),
+      "OpenSSH host-key confirmation in the picker",
+    );
+    const clipboard = new DataTransfer();
+    clipboard.setData("text/plain", "yes");
+    const authInput = el("#picker-auth .xterm-helper-textarea");
+    authInput.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: clipboard,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    authInput.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 13,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await until(
+      () => el("#picker-name"),
+      "Browse after interactive host-key verification",
+    );
+    await pick("cancel");
+    assert(
+      !(await call("state")).roots.some((r) => r.kind === "ssh"),
+      "Failed connections and cancelling an authenticated picker leave no SSH project",
+    );
+    await remotePicker();
+    await pickHost("fixture");
+    await until(() => el("#picker-name"), "List the authenticated remote home");
+    await pick("hidden");
+    await until(
+      () => el('[data-pick="folder"][data-value$="/.hidden-projects"]'),
+      "Show hidden remote folders",
+    );
+    await pickFolder(dir + "/picker-home/Projects");
+    await pickFolder(projectPath);
+    await pick("new");
+    text(el(".picker-entry input"), "New project");
+    await click('.picker-entry [type="submit"]');
+    await until(
+      () => el("#picker-name")?.value === "New project",
+      "Enter newly created folder",
+    );
+    await pick("up");
+    await until(
+      () => el('[data-pick="folder"][data-value$="/New project"]'),
+      "Return to the parent folder",
+    );
+    await pick("path");
+    text(el(".picker-entry input"), projectPath + "/missing");
+    await click('.picker-entry [type="submit"]');
+    await until(
+      () => !el(".picker-error").hidden,
+      "Inaccessible folder has an inline error",
+    );
+    await pick("path");
+    text(el(".picker-entry input"), projectPath);
+    await click('.picker-entry [type="submit"]');
+    await until(
+      () =>
+        el('[data-pick="folder"][data-value$="/src"]') &&
+        el(".picker-error").hidden,
+      "Navigate directly to a remote path",
+    );
+    text(el("#picker-name"), "Remote development");
+    await call("qa_capture", { name: "project-folders" });
+    el("#picker-name").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await click('[data-action="remote-dir"][data-path="src"]');
     await click('[data-action="remote-file"][data-path="src/workspace.ts"]');
     await until(
@@ -475,7 +596,7 @@
     await until(
       async () =>
         atob((await call("term_read", { id: rt.id, offset: 0 })).data).includes(
-          "CWD=" + dir + "/remote folder's project",
+          "CWD=" + projectPath,
         ),
       "Remote shell working directory",
     );

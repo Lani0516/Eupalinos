@@ -1,5 +1,4 @@
 import { listen } from "@tauri-apps/api/event";
-import { open as choosePath } from "@tauri-apps/plugin-dialog";
 import {
   $,
   $$,
@@ -18,7 +17,7 @@ import {
 } from "./common.js";
 import { L, t, language } from "./locale.js";
 import { identity, refreshIdentity, observeIdentity } from "./identity.js";
-import { drawSidebar, toggleGroup } from "./navigation.js";
+import { drawSidebar, toggleGroup, showProject } from "./navigation.js";
 import {
   drawComposer,
   modelFor,
@@ -207,7 +206,7 @@ function homePage() {
     })
     .join("");
   $("#view").innerHTML =
-    `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to Conductor Pro")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${t("Open a Git repository to start an isolated workspace.")}</p><div class="home-actions"><button class="primary" data-action="${S.repos.length ? "create" : "add-repo"}">${icon(S.repos.length ? "Plus" : "FolderOpen")}${t(S.repos.length ? "New workspace" : "Open repository")}</button><button class="secondary" data-action="remote-form">${icon("Unplug")}${t("Connect via SSH")}</button></div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${r.id}"`)).join("")}${row("add-repo", "Plus", "Add repository")}` : ""}</div>`;
+    `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to Conductor Pro")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${L("Choose a local repository or a folder on an SSH host.", "選擇本機儲存庫或 SSH 主機上的資料夾。")}</p><div class="home-actions"><button class="primary" data-action="add-project">${icon("Plus")}${t("Add project")}</button></div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${r.id}"`)).join("")}${row("add-project", "Plus", "Add project")}` : ""}</div>`;
 }
 function tabs() {
   const chats = S.chats.filter((c) => c.root === S.root?.id);
@@ -392,38 +391,21 @@ async function connectRemote() {
     await remoteInspector(S);
   }
 }
-function remoteForm(edit = false) {
-  const target = edit ? S.root : null;
+function editRemote() {
+  const target = S.root;
   modal(
-    edit ? "Edit SSH connection" : "Connect to SSH project",
-    field(
-      "SSH destination",
-      "host",
-      target?.host || S.settings.ssh,
-      'placeholder="user@host or config alias" required autofocus',
-    ) +
-      field(
-        "Remote project folder",
-        "path",
-        target?.path || "",
-        'placeholder="/home/dev/project" required',
-      ) +
-      field("Workspace name", "name", edit ? S.space.name : "", "required") +
-      (edit
-        ? `<p class="hint">${L("Saving closes this project’s open SSH terminals and reconnects.", "儲存後會關閉這個專案的 SSH 終端，再重新連線。")}</p>`
-        : `<p class="hint">${L("Browse files and open a shell in the same remote folder.", "檔案瀏覽器與終端會開啟同一個遠端資料夾。")}</p>`),
+    "Edit SSH connection",
+    field("SSH destination", "host", target.host, "required autofocus") +
+      field("Remote project folder", "path", target.path, "required") +
+      field("Workspace name", "name", S.space.name, "required") +
+      `<p class="hint">${L("Saving closes this project’s open SSH terminals and reconnects.", "儲存後會關閉這個專案的 SSH 終端，再重新連線。")}</p>`,
     async (f) => {
-      const res = await call(
-        edit ? "remote_edit" : "remote_add",
-        edit ? { ...f, root: target.id } : f,
-      );
-      if (edit) {
-        termModule?.detach();
-        for (const t of (await call("term_list")).filter(
-          (t) => t.root === target.id,
-        ))
-          await call("term_close", { id: t.id });
-      }
+      const res = await call("remote_edit", { ...f, root: target.id });
+      termModule?.detach();
+      for (const t of (await call("term_list")).filter(
+        (t) => t.root === target.id,
+      ))
+        await call("term_close", { id: t.id });
       await load();
       $("#dialog").close();
       await navigate(res.space, res.root);
@@ -448,18 +430,27 @@ function inputPrompt(text) {
     .then(() => $("#prompt")?.focus())
     .catch(toast);
 }
-async function addRepo() {
-  const path = await choosePath({
-    directory: true,
-    multiple: false,
-    title: L("Open a Git repository", "開啟 Git 儲存庫"),
+async function addProject() {
+  const { openProjectPicker } = await import("./project-picker.js");
+  if ($("#project-picker").open) return;
+  $("#dialog").close();
+  openProjectPicker({
+    repos: S.repos,
+    repoPrefs: S.repoPrefs,
+    defaultHost: S.settings.ssh,
+    terminalModule,
+    async local(repo) {
+      await load();
+      refreshIdentity(true).catch(toast);
+      await render();
+      await workspaceForm(repo);
+    },
+    async remote(result) {
+      showProject("ssh");
+      await load();
+      await navigate(result.space, result.root);
+    },
   });
-  if (!path) return;
-  const result = await call("repo_add", { path });
-  refreshIdentity(true).catch(toast);
-  await load();
-  await render();
-  await workspaceForm(result.id);
 }
 function randomName() {
   return (
@@ -480,14 +471,7 @@ function randomName() {
   );
 }
 async function workspaceForm(repoId, attach = false) {
-  if (!S.repos.length) {
-    modal(
-      "Create workspace",
-      row("add-repo", "FolderOpen", "Open local repository…") +
-        row("remote-form", "Unplug", "Connect to SSH project…"),
-    );
-    return;
-  }
+  if (!S.repos.length && !attach) return addProject();
   const repos = S.repos.filter(
     (r) =>
       !attach ||
@@ -511,12 +495,13 @@ async function workspaceForm(repoId, attach = false) {
     `<label>${t("Repository")}<select name="repo">${choices(Object.fromEntries(repos.map((r) => [r.id, r.name])), repo.id)}</select></label>
     ${!attach ? field("Workspace name", "name", name, "required maxlength=100") : ""}${field("Branch", "branch", prefix + (attach ? S.root.branch.split("/").pop() : name), "required")}
     <label>${t("Start from")}<select name="base">${choices(Object.fromEntries([...new Set([wanted, ...refs.branches])].map((b) => [b, b])), wanted)}</select></label>
-    <label>${t("Agent")}<select name="provider">${choices(providers, S.settings.provider || "codex")}</select></label><p class="hint">${L("Creates a separate Git worktree on this Mac.", "在這台 Mac 建立獨立的 Git worktree。")}</p>${attach ? "" : row("remote-form", "Unplug", t("Connect to SSH project…"))}`,
+    <label>${t("Agent")}<select name="provider">${choices(providers, S.settings.provider || "codex")}</select></label><p class="hint">${L("Creates a separate Git worktree on this Mac.", "在這台 Mac 建立獨立的 Git worktree。")}</p>`,
     async (f) => {
       const res = await call("root_add", {
         ...f,
         ...(attach ? { space: S.space.id } : {}),
       });
+      showProject(f.repo);
       await load();
       await navigate(res.space, res.root, res.chat);
       const rep = S.repos.find((r) => r.id === f.repo);
@@ -671,7 +656,7 @@ function searchForm() {
       );
     for (const [act, glyph, title] of [
       ["create", "Plus", "New workspace"],
-      ["add-repo", "FolderOpen", "Open repository"],
+      ["add-project", "FolderOpen", "Add project"],
       ["preferences", "Settings2", "Settings"],
       ["archive", "Archive", "Archived workspaces"],
     ])
@@ -898,9 +883,7 @@ async function act(a, el) {
     d.close();
   switch (a) {
     case "remote-edit":
-      return remoteForm(true);
-    case "remote-form":
-      return remoteForm();
+      return editRemote();
     case "remote-reconnect":
       d.close();
       return connectRemote();
@@ -948,9 +931,9 @@ async function act(a, el) {
     case "dismiss":
       return d.close();
     case "create":
-      return workspaceForm(el?.dataset.repo);
-    case "add-repo":
-      return addRepo();
+      return el?.dataset.repo ? workspaceForm(el.dataset.repo) : addProject();
+    case "add-project":
+      return addProject();
     case "attach-repo":
       return workspaceForm(null, true);
     case "space":
@@ -1028,13 +1011,13 @@ async function act(a, el) {
       return modal(
         L("This Mac", "這台 Mac"),
         row("account-page", "UserCircle", t("Account")) +
-          row("add-repo", "FolderOpen", t("Add repository")) +
-          row("remote-form", "Unplug", t("Connect via SSH")) +
+          row("add-project", "FolderOpen", t("Add project")) +
           row("preferences", "Settings2", t("Settings")),
       );
     case "repo-toggle":
       toggleGroup(id);
       sidebar();
+      if (id === "my-workspaces") $('[data-id="my-workspaces"]').focus();
       return;
     case "help":
       return settings("shortcuts");
@@ -1548,6 +1531,7 @@ async function boot() {
       }
     }),
     listen("menu-action", ({ payload }) => {
+      if ($("#project-picker").open && !payload.startsWith("zoom-")) return;
       if (experience?.open() && !payload.startsWith("zoom-")) {
         if (payload === "search") $("#settings-search")?.focus();
         else if (payload === "preferences") settings().catch(toast);
@@ -1602,6 +1586,7 @@ document.addEventListener("keydown", (e) => {
     experience?.key(e) ||
     experience?.open() ||
     $("#dialog").open ||
+    $("#project-picker").open ||
     !e.metaKey
   )
     return;

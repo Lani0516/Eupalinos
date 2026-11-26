@@ -17,8 +17,9 @@ HTML
 echo 'WORKSPACE_MCP_QA_MARKER=desktop-env-ok' > "$qa_dir/mcp.env"
 git -C "$qa_dir/fixture" add .
 git -C "$qa_dir/fixture" -c user.name=Fixture -c user.email=fixture@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm "Initial fixture"
-mkdir -p "$qa_dir/remote folder's project/src"
-cat > "$qa_dir/remote folder's project/src/workspace.ts" <<'SOURCE'
+project="$qa_dir/picker-home/Projects/remote folder's project"
+mkdir -p "$project/src"
+cat > "$project/src/workspace.ts" <<'SOURCE'
 export interface Workspace {
   name: string;
   directory: string;
@@ -33,9 +34,9 @@ export function resolveWorkspace(
   });
 }
 SOURCE
-mkdir -p "$qa_dir/remote folder's project/tests"
-echo '# Remote workspace' > "$qa_dir/remote folder's project/README.md"
-echo 'export const transport = "ssh";' > "$qa_dir/remote folder's project/src/connection.ts"
+mkdir -p "$project/tests" "$qa_dir/picker-home/.hidden-projects"
+echo '# Remote workspace' > "$project/README.md"
+echo 'export const transport = "ssh";' > "$project/src/connection.ts"
 cp tests/fixture-agent.sh "$qa_dir/fixture-agent"
 cp tests/fixture-workspace-tools.py tools/workspace-mcp/tests/stdio_client.py "$qa_dir/"
 chmod 700 "$qa_dir/fixture-agent"
@@ -72,7 +73,7 @@ launch(){
     python3 -c 'import json,sys;sys.exit(not json.load(open(sys.argv[1]))["ok"])' "$qa_dir/result.json"
 }
 launch
-for shot in local-workspace remote-project settings-general first-run composer workspace-tools-chat workspace-tools-preview; do
+for shot in local-workspace remote-project settings-general first-run composer workspace-tools-chat workspace-tools-preview project-hosts project-folders; do
     for ((i=0;i<60;i++)); do [[ -s "$qa_dir/$shot.png" ]] && break; sleep .1; done
     test -s "$qa_dir/$shot.png"
     cp "$qa_dir/$shot.png" ".context/$shot.png"

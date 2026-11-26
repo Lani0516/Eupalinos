@@ -71,6 +71,8 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
             if ![
                 "local-workspace",
                 "remote-project",
+                "project-hosts",
+                "project-folders",
                 "settings-general",
                 "first-run",
                 "composer",

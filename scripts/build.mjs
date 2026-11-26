@@ -3,7 +3,11 @@ import { mkdir, copyFile, readdir, unlink } from "node:fs/promises";
 
 await mkdir("dist", { recursive: true });
 for (const name of await readdir("dist")) {
-  if (/^(chunk|markdown|terminal|settings)-[A-Z0-9]+\.js$/.test(name))
+  if (
+    /^(chunk|markdown|terminal|settings|project-picker)-[A-Z0-9]+\.js$/.test(
+      name,
+    )
+  )
     await unlink(`dist/${name}`);
 }
 await Promise.all(

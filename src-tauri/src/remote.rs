@@ -45,15 +45,10 @@ fn command(script: &str, args: &[&str]) -> String {
     cmd
 }
 pub fn config_args(db: &Connection) -> Result<Vec<String>> {
-    let path = db::setting(db, "ssh_config");
-    if path.is_empty() {
-        return Ok(vec![]);
-    }
-    let p = Path::new(&path);
-    if !p.is_absolute() || !p.is_file() {
-        return Err("Choose an existing absolute OpenSSH config path".into());
-    }
-    Ok(vec!["-F".into(), path])
+    Ok(match crate::ssh_config::custom_file(db)? {
+        Some(path) => vec!["-F".into(), path.to_string_lossy().into_owned()],
+        None => Vec::new(),
+    })
 }
 pub fn is_host(s: &str) -> bool {
     host_ok(s)
@@ -74,28 +69,54 @@ fn socket(dir: &Path, key: &str) -> Result<PathBuf> {
 }
 pub fn terminal(db: &Connection, sockets: &Path, key: &str) -> Result<(CommandBuilder, String)> {
     let (host, path) = info(db, key)?;
+    Ok((
+        ssh(db, sockets, key, &host, Some(&path))?,
+        format!("SSH · {host}"),
+    ))
+}
+pub fn ssh(
+    db: &Connection,
+    sockets: &Path,
+    key: &str,
+    host: &str,
+    path: Option<&str>,
+) -> Result<CommandBuilder> {
+    if !host_ok(host) {
+        return Err("Enter a valid OpenSSH destination or host alias".into());
+    }
     let mut c = CommandBuilder::new("/usr/bin/ssh");
     c.args(config_args(db)?);
     c.arg("-S");
     c.arg(socket(sockets, key)?);
     c.args([
         "-o",
-        "ControlMaster=auto",
+        if path.is_some() {
+            "ControlMaster=auto"
+        } else {
+            "ControlMaster=yes"
+        },
         "-o",
         "ControlPersist=no",
+        "-o",
+        "ForkAfterAuthentication=no",
+        "-o",
+        "RemoteCommand=none",
         "-o",
         "ConnectTimeout=12",
         "-o",
         "ServerAliveInterval=15",
-        "-tt",
-        "--",
-        &host,
     ]);
-    c.arg(command(
-        r#"cd "$1" || exit 72; exec "${SHELL:-/bin/sh}" -i"#,
-        &[&path],
-    ));
-    Ok((c, format!("SSH · {host}")))
+    if let Some(path) = path {
+        c.args(["-tt", "--", host]);
+        c.arg(command(
+            r#"cd "$1" || exit 72; exec "${SHELL:-/bin/sh}" -i"#,
+            &[path],
+        ));
+    } else {
+        // The local PTY still accepts OpenSSH's host-key, password and MFA prompts.
+        c.args(["-N", "-T", "--", host]);
+    }
+    Ok(c)
 }
 const LIST: &str = r#"
 cd "$1" || exit 72
@@ -124,6 +145,26 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 75
 exec git --no-pager --literal-pathspecs status --porcelain=v1 -z --no-renames -uall"#;
 const DIFF: &str = r#"cd "$1" || exit 72
 exec git --no-pager --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames HEAD -- "$2" "#;
+const PICK_FOLDER: &str = r#"
+CDPATH=
+cd -P "${1:-$HOME}" && [ -r . ] && [ -x . ] || exit 76
+if [ "$2" = mkdir ]; then
+    mkdir "./$3" || exit 77
+    cd -P "./$3" || exit 76
+fi
+printf '%s\000' "$PWD"
+[ "$2" = check ] && exit 0
+skip=$4
+if [ "$5" = hidden ]; then set -- ./* ./.[!.]* ./..?*; else set -- ./*; fi
+n=0
+for folder do
+    [ -d "$folder" ] || continue
+    n=$((n+1))
+    [ "$n" -le "$skip" ] && continue
+    if [ "$n" -gt $((skip+200)) ]; then printf '\000'; break; fi
+    printf '%s\000' "${folder#./}"
+done
+exit 0"#;
 fn relative(s: &str) -> Result<&str> {
     if s.starts_with('/')
         || s.split('/').any(|x| x == ".." || x == ".git" || x == ".")
@@ -158,6 +199,8 @@ fn request(
             "ProxyCommand=/usr/bin/false",
             "-o",
             "BatchMode=yes",
+            "-o",
+            "RemoteCommand=none",
             "-T",
             "--",
             host,
@@ -206,59 +249,165 @@ fn request(
                 "Changes are available when the selected directory is a Git repository root".into()
             }
             Some(72..=74) => "Remote path is unavailable or leaves the project".into(),
+            Some(76) => "Cannot open this folder. Check its path and permissions.".into(),
+            Some(77) if diagnostic.is_empty() => "Could not create the folder".into(),
             _ if !diagnostic.is_empty() => diagnostic,
             _ => format!("OpenSSH exited with {status}"),
         });
     }
     Ok((bytes, cut))
 }
+fn save_project(
+    tx: &rusqlite::Transaction,
+    key: &str,
+    host: &str,
+    path: &str,
+    name: &str,
+    edit: Option<&str>,
+) -> Result<Value> {
+    if !host_ok(host) {
+        return Err("Enter a valid OpenSSH destination or host alias".into());
+    }
+    if !path.starts_with('/') || path.chars().any(char::is_control) {
+        return Err("Enter an absolute path on the remote computer".into());
+    }
+    let space = if let Some(old) = edit {
+        let space: String = tx
+            .query_row("SELECT space FROM remote_roots WHERE id=?", [old], |r| {
+                r.get(0)
+            })
+            .map_err(err)?;
+        tx.execute("UPDATE spaces SET name=? WHERE id=?", params![name, space])
+            .map_err(err)?;
+        // A changed destination must never reuse the old master's socket.
+        tx.execute(
+            "UPDATE remote_roots SET id=?,host=?,path=? WHERE id=?",
+            params![key, host, path, old],
+        )
+        .map_err(err)?;
+        space
+    } else {
+        let space = db::id();
+        tx.execute(
+            "INSERT INTO spaces(id,name) VALUES(?,?)",
+            params![space, name],
+        )
+        .map_err(err)?;
+        tx.execute(
+            "INSERT INTO remote_roots(id,space,host,path) VALUES(?,?,?,?)",
+            params![key, space, host, path],
+        )
+        .map_err(err)?;
+        space
+    };
+    Ok(json!({"space":space,"root":key}))
+}
+
+pub fn picker(
+    db: &mut Connection,
+    dir: &Path,
+    app: &tauri::AppHandle,
+    terms: &std::sync::Arc<crate::terminal::Terminals>,
+    op: &str,
+    v: &Value,
+) -> Result<Value> {
+    let key = arg(v, "root")?;
+    let (host, exit) = terms.picker(key)?;
+    if op == "remote_picker_status" {
+        return Ok(json!({"connected":exit.is_none() && socket(dir,key)?.exists(),"exit":exit}));
+    }
+    let verb = match op {
+        "remote_picker_list" => "list",
+        "remote_picker_mkdir" => "mkdir",
+        "remote_picker_use" => "check",
+        _ => return Err("Unknown folder picker action".into()),
+    };
+    let path = v["path"].as_str().unwrap_or("");
+    let home = path.is_empty() && verb == "list";
+    if !(home || path.starts_with('/')) || path.chars().any(char::is_control) {
+        return Err("Enter an absolute path on the remote computer".into());
+    }
+    let folder = if verb == "mkdir" {
+        arg(v, "folder")?
+    } else {
+        ""
+    };
+    if matches!(folder, "." | "..") || folder.contains('/') || folder.chars().any(char::is_control)
+    {
+        return Err("Enter a single folder name".into());
+    }
+    let offset = v["offset"].as_u64().unwrap_or(0).min(u32::MAX as u64);
+    let visibility = if v["hidden"] == true { "hidden" } else { "" };
+    let (bytes, cut) = request(
+        db,
+        dir,
+        key,
+        &host,
+        command(
+            PICK_FOLDER,
+            &[path, verb, folder, &offset.to_string(), visibility],
+        ),
+        256 * 1024,
+    )?;
+    let mut fields = bytes
+        .strip_suffix(&[0])
+        .filter(|_| !cut)
+        .ok_or("Incomplete remote directory listing")?
+        .split(|b| *b == 0);
+    let current = std::str::from_utf8(fields.next().unwrap_or_default()).map_err(err)?;
+    if !current.starts_with('/') || current.chars().any(char::is_control) {
+        return Err("Invalid remote working directory".into());
+    }
+    if verb == "check" {
+        let name = arg(v, "name")?.trim();
+        let tx = db.transaction().map_err(err)?;
+        let project = save_project(&tx, key, &host, current, name, None)?;
+        // Start the shell over the authenticated picker connection before publishing
+        // the workspace. A failed PTY allocation leaves the picker available.
+        let shell = terms.new_terminal(app, &tx, dir, &json!({"kind":"remote","root":key}))?;
+        let saved = terms.finish_picker(key, || {
+            tx.commit().map_err(err)?;
+            Ok(project)
+        });
+        if saved.is_err() {
+            terms.live("term_close", &shell)?;
+        }
+        return saved;
+    }
+    let mut folders = Vec::new();
+    let mut next = None;
+    for field in fields {
+        if field.is_empty() {
+            next = Some(offset + 200);
+            break;
+        }
+        if let Ok(name) = std::str::from_utf8(field) {
+            if !name.chars().any(char::is_control) {
+                folders.push(name);
+            }
+        }
+    }
+    Ok(json!({"path":current,"folders":folders,"next":next}))
+}
+
 pub fn dispatch(db: &mut Connection, dir: &Path, op: &str, v: &Value) -> Result<Value> {
     if matches!(op, "remote_add" | "remote_edit") {
-        let host = arg(v, "host")?.trim();
-        let path = arg(v, "path")?;
-        if !host_ok(host) {
-            return Err("Enter a valid OpenSSH destination or host alias".into());
-        }
-        if !path.starts_with('/') || path.chars().any(char::is_control) {
-            return Err("Enter an absolute path on the remote computer".into());
-        }
-        let tx = db.transaction().map_err(err)?;
-        let key = db::id();
-        let space = if op == "remote_edit" {
-            let old = arg(v, "root")?;
-            let space: String = tx
-                .query_row("SELECT space FROM remote_roots WHERE id=?", [old], |r| {
-                    r.get(0)
-                })
-                .map_err(err)?;
-            tx.execute(
-                "UPDATE spaces SET name=? WHERE id=?",
-                params![arg(v, "name")?, space],
-            )
-            .map_err(err)?;
-            // A changed destination must never reuse the old master's socket.
-            tx.execute(
-                "UPDATE remote_roots SET id=?,host=?,path=? WHERE id=?",
-                params![key, host, path, old],
-            )
-            .map_err(err)?;
-            space
+        let old = if op == "remote_edit" {
+            Some(arg(v, "root")?)
         } else {
-            let space = db::id();
-            tx.execute(
-                "INSERT INTO spaces(id,name) VALUES(?,?)",
-                params![space, arg(v, "name")?],
-            )
-            .map_err(err)?;
-            tx.execute(
-                "INSERT INTO remote_roots(id,space,host,path) VALUES(?,?,?,?)",
-                params![key, space, host, path],
-            )
-            .map_err(err)?;
-            space
+            None
         };
+        let tx = db.transaction().map_err(err)?;
+        let project = save_project(
+            &tx,
+            &db::id(),
+            arg(v, "host")?.trim(),
+            arg(v, "path")?,
+            arg(v, "name")?,
+            old,
+        )?;
         tx.commit().map_err(err)?;
-        return Ok(json!({"space":space,"root":key}));
+        return Ok(project);
     }
     let key = arg(v, "root")?;
     let (host, base) = info(db, key)?;
@@ -333,6 +482,46 @@ pub fn dispatch(db: &mut Connection, dir: &Path, op: &str, v: &Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picker_pages_directories_and_can_create_a_literal_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        for n in 0..201 {
+            fs::create_dir(dir.path().join(format!("folder-{n:03}"))).unwrap();
+        }
+        fs::write(dir.path().join("file"), "").unwrap();
+        fs::create_dir(dir.path().join(".hidden")).unwrap();
+        let run = |action, name, offset, hidden| {
+            Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    &command(PICK_FOLDER, &[path, action, name, offset, hidden]),
+                ])
+                .output()
+                .unwrap()
+        };
+        let first = run("list", "", "0", "");
+        assert!(first.status.success());
+        let first: Vec<_> = first
+            .stdout
+            .strip_suffix(&[0])
+            .unwrap()
+            .split(|b| *b == 0)
+            .collect();
+        assert_eq!(first.len(), 202); // path, 200 names, and the continuation marker
+        assert_eq!(
+            (first[1], first[200], first[201]),
+            (&b"folder-000"[..], &b"folder-199"[..], &b""[..])
+        );
+        let last = run("list", "", "200", "hidden");
+        assert!(last.stdout.ends_with(b"\0folder-200\0.hidden\0"));
+        let name = "Lani's project";
+        let made = run("mkdir", name, "0", "");
+        assert!(made.status.success() && dir.path().join(name).is_dir());
+        assert!(made.stdout.ends_with(b"/Lani's project\0"));
+        assert_eq!(run("mkdir", name, "0", "").status.code(), Some(77));
+    }
+
     #[test]
     fn project_path_arguments_are_literal() {
         let sample = "a folder/Lani's project";
