@@ -9,6 +9,7 @@ mod qa;
 mod remote;
 mod terminal;
 mod watcher;
+mod workspace_tools;
 use db::{arg, err, Result};
 use fs2::FileExt;
 use serde_json::{json, Value};
@@ -120,6 +121,14 @@ async fn dispatch(
     .map_err(err)?
 }
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--workspace-tools")) {
+        if let Err(error) = workspace_tools::run(args) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let started = Instant::now();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

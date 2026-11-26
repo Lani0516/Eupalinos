@@ -10,6 +10,7 @@ cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+conductor-pro-tools = { path = "../tools/workspace-mcp" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }

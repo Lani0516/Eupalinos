@@ -155,24 +155,11 @@ impl Terminals {
         }
         cmd.env("TERM", "xterm-256color");
         let mut terms = self.0.lock().unwrap();
-        if kind == "action" {
-            let (repo,mode):(String,String)=db.query_row("SELECT repo,coalesce((SELECT value FROM repo_prefs WHERE repo=roots.repo AND key='run_mode'),'concurrent') FROM roots WHERE id=?",[root],|r|Ok((r.get(0)?,r.get(1)?))).map_err(err)?;
-            if mode == "single" {
-                for running in terms
-                    .values()
-                    .filter(|t| t.name == "Run" && t.buffer.lock().unwrap().exit.is_none())
-                {
-                    let other: String = db
-                        .query_row("SELECT repo FROM roots WHERE id=?", [&running.root], |r| {
-                            r.get(0)
-                        })
-                        .map_err(err)?;
-                    if other == repo {
-                        return Err("A run action for this repository is already active".into());
-                    }
-                }
-            }
-        }
+        let lease = if kind == "action" {
+            Some(conductor_pro_tools::lock_run_action(db, root).map_err(err)?)
+        } else {
+            None
+        };
         if terms.len() >= 32 {
             return Err("Close an unused terminal before opening another".into());
         }
@@ -209,6 +196,7 @@ impl Terminals {
                 }
             }
             let exit = child.wait().map(|s| s.exit_code()).unwrap_or(1);
+            drop(lease);
             buffer.lock().unwrap().exit = Some(exit);
             let _ = handle.emit("term-ready", token);
         });
