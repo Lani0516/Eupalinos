@@ -1,0 +1,249 @@
+{
+  "date": "2026-11-26",
+  "platform": "macOS 27.3 arm64",
+  "cpu": "Apple M1 Pro",
+  "memory_GiB": 32,
+  "version": "0.1.0",
+  "sample_interval_seconds": 1,
+  "samples_per_launch": 6,
+  "app_allocated_KiB": 4708,
+  "zip_bytes": 2343635,
+  "zip_sha256": "666d1768e562c434d75c47d499582175c526aeb928db01a790e7f4e3dff666bf",
+  "home": [
+    {
+      "launch_observed_ms": 951,
+      "main_to_ready_ms": 612,
+      "family_median_MiB": 126.26,
+      "family_max_MiB": 156.55,
+      "last_sample": [
+        {
+          "process": "conductor-pro",
+          "pid": 58986,
+          "MiB": 31.0
+        },
+        {
+          "process": "SetStoreUpdateService",
+          "pid": 59003,
+          "MiB": 2.25
+        },
+        {
+          "process": "com.apple.WebKit.GPU",
+          "pid": 59004,
+          "MiB": 21.61
+        },
+        {
+          "process": "com.apple.WebKit.WebContent",
+          "pid": 59005,
+          "MiB": 50.97
+        },
+        {
+          "process": "com.apple.WebKit.Networking",
+          "pid": 59006,
+          "MiB": 5.73
+        },
+        {
+          "process": "com.apple.audio.SandboxHelper",
+          "pid": 59008,
+          "MiB": 5.23
+        },
+        {
+          "process": "MTLCompilerService",
+          "pid": 59009,
+          "MiB": 20.2
+        }
+      ]
+    },
+    {
+      "launch_observed_ms": 637,
+      "main_to_ready_ms": 519,
+      "family_median_MiB": 93.93,
+      "family_max_MiB": 115.76,
+      "last_sample": [
+        {
+          "process": "conductor-pro",
+          "pid": 59155,
+          "MiB": 31.69
+        },
+        {
+          "process": "SetStoreUpdateService",
+          "pid": 59169,
+          "MiB": 2.23
+        },
+        {
+          "process": "com.apple.WebKit.GPU",
+          "pid": 59172,
+          "MiB": 13.64
+        },
+        {
+          "process": "com.apple.WebKit.WebContent",
+          "pid": 59173,
+          "MiB": 34.27
+        },
+        {
+          "process": "com.apple.WebKit.Networking",
+          "pid": 59176,
+          "MiB": 5.73
+        },
+        {
+          "process": "com.apple.audio.SandboxHelper",
+          "pid": 59185,
+          "MiB": 5.27
+        }
+      ]
+    },
+    {
+      "launch_observed_ms": 580,
+      "main_to_ready_ms": 488,
+      "family_median_MiB": 94.92,
+      "family_max_MiB": 125.96,
+      "last_sample": [
+        {
+          "process": "conductor-pro",
+          "pid": 59341,
+          "MiB": 31.78
+        },
+        {
+          "process": "SetStoreUpdateService",
+          "pid": 59354,
+          "MiB": 2.23
+        },
+        {
+          "process": "com.apple.WebKit.GPU",
+          "pid": 59356,
+          "MiB": 13.97
+        },
+        {
+          "process": "com.apple.WebKit.WebContent",
+          "pid": 59358,
+          "MiB": 34.22
+        },
+        {
+          "process": "com.apple.WebKit.Networking",
+          "pid": 59361,
+          "MiB": 5.69
+        },
+        {
+          "process": "com.apple.audio.SandboxHelper",
+          "pid": 59370,
+          "MiB": 5.27
+        }
+      ]
+    }
+  ],
+  "chat": [
+    {
+      "launch_observed_ms": 605,
+      "main_to_ready_ms": 530,
+      "family_median_MiB": 122.96,
+      "family_max_MiB": 130.87,
+      "last_sample": [
+        {
+          "process": "conductor-pro",
+          "pid": 59587,
+          "MiB": 31.44
+        },
+        {
+          "process": "SetStoreUpdateService",
+          "pid": 59589,
+          "MiB": 2.25
+        },
+        {
+          "process": "com.apple.WebKit.GPU",
+          "pid": 59591,
+          "MiB": 22.19
+        },
+        {
+          "process": "com.apple.WebKit.WebContent",
+          "pid": 59592,
+          "MiB": 55.8
+        },
+        {
+          "process": "com.apple.WebKit.Networking",
+          "pid": 59593,
+          "MiB": 5.77
+        },
+        {
+          "process": "com.apple.audio.SandboxHelper",
+          "pid": 59595,
+          "MiB": 5.25
+        }
+      ]
+    },
+    {
+      "launch_observed_ms": 697,
+      "main_to_ready_ms": 583,
+      "family_median_MiB": 124.56,
+      "family_max_MiB": 130.62,
+      "last_sample": [
+        {
+          "process": "conductor-pro",
+          "pid": 61214,
+          "MiB": 31.69
+        },
+        {
+          "process": "SetStoreUpdateService",
+          "pid": 61216,
+          "MiB": 2.27
+        },
+        {
+          "process": "com.apple.WebKit.GPU",
+          "pid": 61217,
+          "MiB": 22.44
+        },
+        {
+          "process": "com.apple.WebKit.WebContent",
+          "pid": 61219,
+          "MiB": 56.49
+        },
+        {
+          "process": "com.apple.WebKit.Networking",
+          "pid": 61220,
+          "MiB": 5.55
+        },
+        {
+          "process": "com.apple.audio.SandboxHelper",
+          "pid": 61222,
+          "MiB": 5.23
+        }
+      ]
+    },
+    {
+      "launch_observed_ms": 646,
+      "main_to_ready_ms": 565,
+      "family_median_MiB": 100.69,
+      "family_max_MiB": 130.67,
+      "last_sample": [
+        {
+          "process": "conductor-pro",
+          "pid": 61453,
+          "MiB": 31.99
+        },
+        {
+          "process": "SetStoreUpdateService",
+          "pid": 61502,
+          "MiB": 2.28
+        },
+        {
+          "process": "com.apple.WebKit.GPU",
+          "pid": 61503,
+          "MiB": 14.5
+        },
+        {
+          "process": "com.apple.WebKit.WebContent",
+          "pid": 61505,
+          "MiB": 38.25
+        },
+        {
+          "process": "com.apple.WebKit.Networking",
+          "pid": 61506,
+          "MiB": 5.91
+        },
+        {
+          "process": "com.apple.audio.SandboxHelper",
+          "pid": 61525,
+          "MiB": 5.27
+        }
+      ]
+    }
+  ]
+}

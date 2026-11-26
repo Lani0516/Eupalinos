@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Conductor Pro</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./surfaces.css" />
+  </head>
+  <body>
+    <div id="layout">
+      <aside id="sidebar">
+        <div id="chrome" data-tauri-drag-region></div>
+        <div id="brand" data-tauri-drag-region></div>
+        <nav id="nav"></nav>
+        <div id="workspaces"></div>
+        <footer id="sidefoot"></footer>
+      </aside>
+      <div class="divider" id="split-left"></div>
+      <main id="center">
+        <header id="tabs" data-tauri-drag-region></header>
+        <section id="view"></section>
+        <div id="composer"></div>
+      </main>
+      <div class="divider" id="split-right"></div>
+      <aside id="inspector">
+        <header id="githead"></header>
+        <nav id="inspect-tabs"></nav>
+        <div id="inspect-content"></div>
+        <div id="term-resize"></div>
+        <section id="dock">
+          <header id="dockhead"></header>
+          <div id="dockbody"></div>
+        </section>
+      </aside>
+    </div>
+    <section id="experience" hidden aria-label="Preferences"></section>
+    <dialog id="dialog"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

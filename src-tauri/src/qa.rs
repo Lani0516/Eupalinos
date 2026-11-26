@@ -1,0 +1,133 @@
+// Compiled only into the isolated native test application.
+use crate::db::{err, Result};
+use serde_json::{json, Value};
+use std::path::Path;
+use tauri::{AppHandle, Manager};
+pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<Value> {
+    match op {
+        "qa_sample_image" => {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            Ok(json!(STANDARD.encode(
+                std::fs::read(dir.join("first-run.png")).map_err(err)?
+            )))
+        }
+        "qa_setup_receipt" => {
+            let script = std::fs::read_to_string(dir.join("GitHub Setup.command")).map_err(err)?;
+            Ok(json!(if script.ends_with("install gh\n") {
+                "install"
+            } else if script.ends_with("auth login --hostname github.com --web --skip-ssh-key\n") {
+                "login"
+            } else {
+                "unexpected"
+            }))
+        }
+        "qa_zoom_value" => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            extern "C" {
+                fn qa_page_zoom() -> f64;
+            }
+            app.run_on_main_thread(move || {
+                let _ = tx.send(unsafe { qa_page_zoom() });
+            })
+            .map_err(err)?;
+            Ok(json!(rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .map_err(err)?))
+        }
+        "qa_zoom_key" => {
+            let key = arg_key(data)?;
+            let (tx, rx) = std::sync::mpsc::channel();
+            extern "C" {
+                fn qa_zoom_accelerator(key: i32) -> bool;
+            }
+            app.run_on_main_thread(move || {
+                let _ = tx.send(unsafe { qa_zoom_accelerator(key) });
+            })
+            .map_err(err)?;
+            Ok(json!(rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .map_err(err)?))
+        }
+        "qa_gh_state" => {
+            let bin = dir.join("fixture-bin/gh");
+            match data["state"].as_str() {
+                Some("missing") => {
+                    let _ = std::fs::remove_file(bin);
+                }
+                Some("installed" | "connected") => {
+                    std::fs::copy(dir.join("fixture-gh"), bin).map_err(err)?;
+                    if data["state"] == "connected" {
+                        std::fs::write(dir.join("gh-connected"), "").map_err(err)?;
+                    } else {
+                        let _ = std::fs::remove_file(dir.join("gh-connected"));
+                    }
+                }
+                _ => return Err("Unknown fixture mode".into()),
+            }
+            Ok(Value::Null)
+        }
+        "qa_capture" => {
+            let name = data["name"].as_str().ok_or("Missing name")?;
+            if ![
+                "local-workspace",
+                "remote-project",
+                "settings-general",
+                "first-run",
+                "composer",
+            ]
+            .contains(&name)
+            {
+                return Err("Unknown QA screenshot".into());
+            }
+            let file = std::ffi::CString::new(
+                dir.join(format!("{name}.png"))
+                    .to_str()
+                    .ok_or("Invalid QA directory")?,
+            )
+            .map_err(err)?;
+            extern "C" {
+                fn capture_workspace(path: *const std::ffi::c_char);
+            }
+            app.run_on_main_thread(move || unsafe { capture_workspace(file.as_ptr()) })
+                .map_err(err)?;
+            Ok(Value::Null)
+        }
+        "qa_context" => Ok(
+            json!({"dir":dir,"again":dir.join("first-pass").exists(),"remote_restart":dir.join("second-pass").exists()}),
+        ),
+        "qa_done" => {
+            std::fs::write(
+                dir.join("result.json"),
+                serde_json::to_vec_pretty(data).map_err(err)?,
+            )
+            .map_err(err)?;
+            let marker = dir.join("qa-quit");
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                for _ in 0..400 {
+                    if marker.exists() {
+                        handle.exit(0);
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            });
+            Ok(Value::Null)
+        }
+        "qa_frame" => {
+            let win = app.get_webview_window("main").ok_or("No QA window")?;
+            let size = win.inner_size().map_err(err)?;
+            Ok(json!([size.width, size.height]))
+        }
+        _ => Err("Unknown fixture operation".into()),
+    }
+}
+
+fn arg_key(data: &Value) -> Result<i32> {
+    match data["key"].as_str() {
+        Some("-") => Ok(0),
+        Some("=") => Ok(1),
+        Some("0") => Ok(2),
+        _ => Err("Invalid zoom key".into()),
+    }
+}

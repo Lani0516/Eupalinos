@@ -1,0 +1,244 @@
+use crate::db::{self, arg, err, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use std::{fs, path::Path, process::Command};
+
+pub fn record_usage(db: &Connection, chat: &str, provider: &str, v: &Value) {
+    let event = if v["type"] == "event_msg" {
+        &v["payload"]
+    } else {
+        v
+    };
+    let source = if event["type"] == "token_count" {
+        &event["info"]
+    } else {
+        &Value::Null
+    };
+    let used = source["last_token_usage"]["total_tokens"]
+        .as_i64()
+        .or(v["context"]["used_tokens"].as_i64());
+    let max = source["model_context_window"]
+        .as_i64()
+        .or(v["context"]["window_tokens"].as_i64());
+    let limit = &event["rate_limits"]["primary"];
+    let percent = limit["used_percent"]
+        .as_f64()
+        .filter(|f| (0.0..=100.0).contains(f));
+    let window = limit["window_minutes"].as_i64();
+    let auth = if v["type"] == "system" && v["subtype"] == "init" {
+        v["apiKeySource"].as_str().filter(|s| {
+            [
+                "user",
+                "project",
+                "org",
+                "none",
+                "ANTHROPIC_API_KEY",
+                "oauth",
+            ]
+            .contains(s)
+        })
+    } else {
+        None
+    };
+    if used.is_some() || max.is_some() || percent.is_some() || auth.is_some() {
+        let _=db.execute("INSERT INTO chat_status(chat,context_used,context_max,limit_used,window_minutes,auth) VALUES(?,?,?,?,?,?) ON CONFLICT(chat) DO UPDATE SET context_used=coalesce(excluded.context_used,context_used),context_max=coalesce(excluded.context_max,context_max),limit_used=coalesce(excluded.limit_used,limit_used),window_minutes=coalesce(excluded.window_minutes,window_minutes),auth=coalesce(excluded.auth,auth)",params![chat,used,max,percent,window,auth]);
+    }
+    let u = match (provider, v["type"].as_str()) {
+        ("codex", Some("turn.completed")) | ("claude" | "cursor", Some("result")) => &v["usage"],
+        ("opencode", Some("step_finish")) => &v["part"]["tokens"],
+        _ => return,
+    };
+    let input = u["input_tokens"].as_i64().or(u["input"].as_i64());
+    let output = u["output_tokens"].as_i64().or(u["output"].as_i64());
+    let cost = v["total_cost_usd"].as_f64().or(v["part"]["cost"].as_f64());
+    if input.is_none() && output.is_none() && cost.is_none() {
+        return;
+    }
+    let _=db.execute("INSERT INTO turn_usage(chat,provider,input,output,cost,context_used,context_max) VALUES(?,?,?,?,?,?,?)",params![chat,provider,input,output,cost,v["context"]["used_tokens"].as_i64(),v["context"]["window_tokens"].as_i64()]);
+}
+fn artifact_folder(db: &Connection, key: &str) -> Result<std::path::PathBuf> {
+    let root = db::root(db, key)?.canonicalize().map_err(err)?;
+    let dir = root.join(".context/artifacts");
+    if dir.exists() && !dir.canonicalize().map_err(err)?.starts_with(&root) {
+        return Err("Artifact folder leaves the workspace".into());
+    }
+    Ok(dir)
+}
+pub fn dispatch(db: &Connection, _data: &Path, op: &str, v: &Value) -> Result<Value> {
+    match op {
+        "usage" => {
+            let chat = v["chat"].as_str();
+            let totals=db::rows(db,"SELECT count(*) AS turns,sum(input) AS input,sum(output) AS output,sum(cost) AS cost FROM turn_usage WHERE ?1 IS NULL OR chat=?1",[chat])?;
+            let last=db::rows(db,"SELECT context_used,context_max,limit_used,window_minutes,auth FROM chat_status WHERE chat=?",[chat])?;
+            let providers = if chat.is_none() {
+                db::rows(db,"SELECT provider,count(*) AS turns,sum(input) AS input,sum(output) AS output,sum(cost) AS cost FROM turn_usage GROUP BY provider",[])?
+            } else {
+                json!([])
+            };
+            Ok(json!({"total":totals[0],"last":last[0],"providers":providers}))
+        }
+        "sound" => {
+            let name = match arg(v, "name")? {
+                "chime" => "Tink",
+                "glass" => "Glass",
+                "pop" => "Pop",
+                "ping" => "Ping",
+                "none" => return Ok(Value::Null),
+                _ => return Err("Unknown sound".into()),
+            };
+            if !cfg!(feature = "desktop-qa") {
+                let mut child = Command::new("/usr/bin/afplay")
+                    .arg(format!("/System/Library/Sounds/{name}.aiff"))
+                    .spawn()
+                    .map_err(err)?;
+                std::thread::spawn(move || child.wait());
+            }
+            Ok(Value::Null)
+        }
+        "disk_settings" => {
+            if !cfg!(feature = "desktop-qa") {
+                Command::new("/usr/bin/open")
+                    .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+                    .spawn()
+                    .map_err(err)?;
+            }
+            Ok(Value::Null)
+        }
+        "notification_permission" => {
+            extern "C" {
+                fn requestAgentNotifications() -> i32;
+            }
+            Ok(json!(
+                cfg!(feature = "desktop-qa") || unsafe { requestAgentNotifications() } != 0
+            ))
+        }
+        "notification" => {
+            extern "C" {
+                fn postAgentNotification(message: *const std::ffi::c_char);
+            }
+            if !cfg!(feature = "desktop-qa") && db::setting(db, "notifications") == "on" {
+                let msg = std::ffi::CString::new(arg(v, "message")?).map_err(err)?;
+                unsafe { postAgentNotification(msg.as_ptr()) };
+            }
+            Ok(Value::Null)
+        }
+        "artifacts" | "artifact_open" => {
+            let dir = artifact_folder(db, arg(v, "root")?)?;
+            if !dir.exists() {
+                return Ok(json!([]));
+            }
+            let base = dir.canonicalize().map_err(err)?;
+            if op == "artifact_open" {
+                let name = arg(v, "name")?;
+                if name.contains('/') || name.starts_with('.') {
+                    return Err("Invalid artifact".into());
+                }
+                let p = base
+                    .join(name)
+                    .join("index.html")
+                    .canonicalize()
+                    .map_err(err)?;
+                if !p.starts_with(&base) || p.extension().and_then(|x| x.to_str()) != Some("html") {
+                    return Err("Invalid artifact path".into());
+                }
+                if !cfg!(feature = "desktop-qa") {
+                    Command::new("/usr/bin/open")
+                        .args(["-a", "Safari"])
+                        .arg(p)
+                        .spawn()
+                        .map_err(err)?;
+                }
+                return Ok(Value::Null);
+            }
+            let mut items = vec![];
+            for e in fs::read_dir(&base).map_err(err)?.flatten().take(1000) {
+                if e.path().join("index.html").is_file() && e.file_type().is_ok_and(|t| t.is_dir())
+                {
+                    items.push(e.file_name().to_string_lossy().into_owned());
+                }
+            }
+            items.sort();
+            Ok(json!(items))
+        }
+        "attachment" => {
+            let root = db::root(db, arg(v, "root")?)?.canonicalize().map_err(err)?;
+            let raw = arg(v, "bytes")?;
+            if raw.len() > 12 * 1024 * 1024 {
+                return Err("Attachment exceeds 8 MiB".into());
+            }
+            let bytes = STANDARD.decode(raw).map_err(err)?;
+            if bytes.len() > 8 * 1024 * 1024 {
+                return Err("Attachment exceeds 8 MiB".into());
+            }
+            let (ext, mime) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                ("png", "image/png")
+            } else if bytes.starts_with(&[255, 216, 255]) {
+                ("jpg", "image/jpeg")
+            } else if bytes.starts_with(b"GIF8") {
+                ("gif", "image/gif")
+            } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+                ("webp", "image/webp")
+            } else if v["kind"] == "text" && std::str::from_utf8(&bytes).is_ok() {
+                ("txt", "text/plain")
+            } else {
+                return Err("Unsupported attachment format".into());
+            };
+            let mut folder = root.clone();
+            for component in [".context", "attachments"] {
+                folder.push(component);
+                match fs::create_dir(&folder) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                    Err(e) => return Err(err(e)),
+                }
+                if fs::symlink_metadata(&folder)
+                    .map_err(err)?
+                    .file_type()
+                    .is_symlink()
+                {
+                    return Err("Attachment folder cannot be a symlink".into());
+                }
+            }
+            let id = db::id();
+            let dest = folder.join(&id);
+            fs::create_dir(&dest).map_err(err)?;
+            fs::write(dest.join(".gitignore"), b"*\n").map_err(err)?;
+            let name = format!("attachment.{ext}");
+            fs::write(dest.join(&name), bytes).map_err(err)?;
+            Ok(json!({"path":format!(".context/attachments/{id}/{name}"),"mime":mime}))
+        }
+        _ => Err("Unknown preference action".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn telemetry_keeps_unknown_values_and_updates_real_events() {
+        let tmp = tempfile::tempdir().unwrap();
+        db::init(tmp.path()).unwrap();
+        let db = db::open(tmp.path()).unwrap();
+        db.execute_batch("INSERT INTO repos(id,name,path) VALUES('p','p','/tmp/p');INSERT INTO spaces(id,name) VALUES('s','s');INSERT INTO roots VALUES('r','s','p','/tmp/r','b','main');INSERT INTO chats(id,root,name) VALUES('c','r','Chat');").unwrap();
+        let get = || dispatch(&db, tmp.path(), "usage", &json!({"chat":"c"})).unwrap();
+        assert!(get()["total"]["input"].is_null());
+        record_usage(
+            &db,
+            "c",
+            "codex",
+            &json!({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":700},"model_context_window":2000},"rate_limits":{"primary":{"used_percent":25,"window_minutes":300}}}}),
+        );
+        record_usage(
+            &db,
+            "c",
+            "codex",
+            &json!({"type":"turn.completed","usage":{"input_tokens":400,"output_tokens":30}}),
+        );
+        let u = get();
+        assert_eq!(u["last"]["context_used"], 700);
+        assert_eq!(u["last"]["limit_used"], 25.0);
+        assert_eq!(u["total"]["output"], 30);
+        assert!(u["total"]["cost"].is_null());
+    }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "conductor-pro",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ui": "node scripts/build.mjs",
+    "dev": "tauri dev",
+    "build": "tauri build --bundles app",
+    "test": "npm run ui && node --test tests/*.test.mjs && cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:desktop": "bash scripts/desktop-qa.sh",
+    "package:mac": "bash scripts/package-macos.sh",
+    "fmt": "prettier --write ui scripts/*.mjs tests/*.mjs tests/*.js && cargo fmt --manifest-path src-tauri/Cargo.toml",
+    "fmt:check": "prettier --check ui scripts/*.mjs tests/*.mjs tests/*.js && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.12.5",
+    "@tauri-apps/plugin-dialog": "^2.0.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "dompurify": "^3.3.0",
+    "lucide": "0.577.0",
+    "marked": "^17.0.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6",
+    "esbuild": "0.28.2",
+    "prettier": "3.10.1"
+  }
+}

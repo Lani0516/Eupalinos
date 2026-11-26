@@ -1,0 +1,112 @@
+import { $, button, esc, icon, row } from "./common.js";
+import { L, t } from "./locale.js";
+import { identity, machineName, portrait, repoPortrait } from "./identity.js";
+let collapsed = new Set(
+    JSON.parse(localStorage.getItem("collapsed-repositories") || "[]"),
+  ),
+  dragId = null;
+export function toggleGroup(id) {
+  if (collapsed.has(id)) collapsed.delete(id);
+  else collapsed.add(id);
+  localStorage.setItem(
+    "collapsed-repositories",
+    JSON.stringify([...collapsed]),
+  );
+}
+export function drawSidebar(s, back, forward, saveOrder) {
+  $("#chrome").innerHTML =
+    button("left", "PanelLeft", t("Toggle sidebar")) +
+    `<span>${button("back", "ArrowLeft", L("Go back", "上一步"), back ? "" : "disabled")}${button("forward", "ArrowRight", L("Go forward", "下一步"), forward ? "" : "disabled")}</span>`;
+  $("#brand").innerHTML =
+    `<button class="machine" data-action="machine">${portrait(identity().profile?.avatar, machineName(), "Monitor")}<b>${esc(machineName())}</b>${icon("ChevronDown", 13)}</button><span class="machine-tools">${button("remote-form", "Unplug", t("Connect via SSH"))}${button("search", "Search", t("Search"))}</span>`;
+  $("#nav").innerHTML =
+    row("home", "House", t("Home")) +
+    row("create", "Plus", t("Create"), "<kbd>⌘N</kbd>");
+  let order = [];
+  try {
+    order = JSON.parse(s.settings.space_order || "[]");
+  } catch {}
+  const items = s.spaces.filter((w) => !w.archived);
+  if (s.settings.manual_order === "on")
+    items.sort(
+      (a, b) =>
+        (order.includes(a.id) ? order.indexOf(a.id) : Infinity) -
+        (order.includes(b.id) ? order.indexOf(b.id) : Infinity),
+    );
+  const item = (w) => {
+    const roots = s.roots.filter((r) => r.space === w.id).map((r) => r.id);
+    const live = s.chats.some(
+      (c) => roots.includes(c.root) && s.active.includes(c.id),
+    );
+    return `<button class="space-row ${s.space?.id === w.id ? "selected" : ""}" data-action="space" data-id="${w.id}" draggable="${s.settings.manual_order === "on"}" title="${esc(w.name)}"><i class="space-dots ${live ? "working" : ""}"></i><span>${esc(w.name)}</span></button>`;
+  };
+  const heading = (label) => `<div class="group-title">${esc(label)}</div>`;
+  const section = (id, title, mark, rows, create, attrs = "") =>
+    `<div class="repo-group"><div class="repo-bar"><button class="repo-toggle" data-action="repo-toggle" data-id="${esc(id)}" aria-expanded="${!collapsed.has(id)}" title="${esc(title)}">${mark}<span>${esc(title)}</span><small>${rows.length || ""}</small></button>${button(create, "Plus", L("Create workspace", "建立工作區"), attrs)}</div>${collapsed.has(id) ? "" : rows.map(item).join("")}</div>`;
+  const pinned = items.filter((w) => w.pinned);
+  let html = pinned.length
+    ? heading(t("Pinned")) + pinned.map(item).join("")
+    : "";
+  html += heading(t("My workspaces"));
+  for (const repo of s.repos) {
+    const ids = new Set(
+      s.roots.filter((r) => r.repo === repo.id).map((r) => r.space),
+    );
+    html += section(
+      repo.id,
+      repo.name,
+      repoPortrait(repo, s.repoPrefs),
+      items.filter((w) => ids.has(w.id) && !w.section && !w.pinned),
+      "create",
+      `data-repo="${repo.id}"`,
+    );
+  }
+  for (const title of new Set(
+    items.filter((w) => w.section && !w.pinned).map((w) => w.section),
+  ))
+    html +=
+      heading(title) +
+      items
+        .filter((w) => w.section === title && !w.pinned)
+        .map(item)
+        .join("");
+  const remote = items.filter(
+    (w) =>
+      s.roots.some((r) => r.space === w.id && r.kind === "ssh") &&
+      !w.section &&
+      !w.pinned,
+  );
+  if (remote.length)
+    html += section(
+      "ssh",
+      t("Remote projects"),
+      icon("Unplug"),
+      remote,
+      "remote-form",
+    );
+  if (!s.repos.length && !remote.length)
+    html += row("add-repo", "FolderOpen", t("Open repository"));
+  const list = $("#workspaces");
+  list.innerHTML = html;
+  list.ondragstart = (e) => {
+    dragId = e.target.closest('[draggable="true"]')?.dataset.id;
+    if (dragId) e.dataTransfer.setData("text/plain", dragId);
+  };
+  list.ondragover = (e) => {
+    if (dragId) e.preventDefault();
+  };
+  list.ondragend = () => {
+    dragId = null;
+  };
+  list.ondrop = (e) => {
+    e.preventDefault();
+    const to = e.target.closest("[data-action=space]")?.dataset.id;
+    if (!dragId || !to || to === dragId) return;
+    const remaining = items.map((w) => w.id).filter((x) => x !== dragId);
+    remaining.splice(remaining.indexOf(to), 0, dragId);
+    dragId = null;
+    saveOrder(JSON.stringify(remaining));
+  };
+  $("#sidefoot").innerHTML =
+    `<span class="device-loc">${s.root?.kind === "ssh" ? "SSH · " + esc(s.root.host) : t("Local")}</span>${button("archive", "Archive", t("Archive"))}${button("help", "CircleHelp", t("Help & shortcuts"))}${button("usage-page", "Activity", t("Usage"))}${button("preferences", "Settings2", t("Settings"))}`;
+}

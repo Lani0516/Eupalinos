@@ -1,0 +1,75 @@
+# Conductor Pro
+
+以 Rust、Tauri 2 和 macOS 系統 WebKit 製作的本機開發工作區。每個本機工作區有獨立的 Git worktree，可以同時跑多個 CLI 聊天。SSH 專案從同一條已驗證連線提供遠端檔案樹和互動式終端。
+
+## 開啟應用程式
+
+Apple Silicon 版本 0.2.0 的應用程式與 ZIP 放在本機的 `release/`。這個資料夾是打包產物，已列入 `.gitignore`。全新 clone 後，在該 checkout 依序執行 `npm ci` 和 `npm run package:mac` 即可產生兩個檔案。打包後可以從 Finder 開啟，也可以在專案根目錄執行以下命令。
+
+```sh
+open "release/Conductor Pro.app"
+```
+
+- **本機專案**：選 **Open repository**，挑一個至少有一次 commit 的 Git repository，再選工作區名稱、分支起點及 agent。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
+- **CLI 聊天**：由 **＋** 建立 Codex、Claude Code、Cursor Agent 或 OpenCode 聊天。使用各 CLI 原有的帳號和模型設定。若 Finder 啟動後尋找不到 CLI，到 **Settings → Agents** 指定可執行檔的絕對路徑。需要操作 CLI 自己的授權對話時，從底部 **＋ → Interactive agent CLI** 進入它的互動界面。
+- **SSH 專案**：選 **Connect via SSH**，輸入 OpenSSH alias 或 `user@host`、遠端資料夾的絕對路徑和顯示名稱。主機金鑰、密碼及多因子提示顯示在右下終端。連線成功後，右欄可展開遠端目錄、預覽檔案、檢視 Git 異動。下方的 shell 以相同遠端目錄為工作目錄。從側欄重開專案會重用現存連線或建立新連線。
+- **SSH 設定**：預設讀取 OpenSSH 的設定，可使用既有 `Host`、`Port`、`IdentityFile` 和 `ProxyJump`。需要不同設定檔時，到 **Settings → Environment → OpenSSH configuration** 指定。遠端需可執行 POSIX shell 與基本 Unix 工具；Changes 面板另需 Git 和 repository 根目錄。遠端編輯和 AI CLI 可直接在遠端終端操作。
+- **工作區管理**：可釘選、命名、分組、封存、還原，或加入第二個 repository。多 repo 工作區的每個 checkout 有自己的分支、chat 與 review。封存保留 worktree 與聊天歷史，可從左下角的 Archive 重開。
+
+## 首次使用與設定
+
+首次開啟可選擇跟隨系統、石板灰、暖灰或淺色主題，以及繁體中文、English 或系統語言。三欄導覽支援上一步和略過。完成後可在 **Account → First-run guide** 重看。
+
+**⌘−、⌘＋、⌘0** 分別縮小、放大、還原整個視窗。縮放範圍為 70%～160%，重開會沿用上次選擇。預設正文為 15 px，終端使用 13 px。**⌘,** 進入設定，**⌘F** 可在設定頁搜尋控制項。設定變更即時儲存。
+
+GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的頭貼，儲存庫列則依各自 github.com origin 的 owner 顯示，涵蓋個人與組織。圖檔在本機快取七天。若缺少 `gh`，已安裝 Homebrew 的 Mac 可從導覽點選 **Install with Homebrew**；程式會在 Terminal 開啟固定的 `brew install gh` 指令。沒有 Homebrew 可前往官方下載頁。**Sign in with gh** 使用 `gh auth login --web`。完成後返回帳號頁，或按 **Refresh** 即可重新偵測。[GitHub CLI 登入](https://cli.github.com/manual/gh_auth_login) · [Homebrew gh](https://formulae.brew.sh/formula/gh)
+
+**Git actions → Issues & PRs** 與檢查面板可列出已開啟的 issue、PR，點選項目後由瀏覽器開啟。SSH 專案繼續透過 OpenSSH 使用遠端目錄與終端。
+
+在 **General** 可指定 Enter 或 ⌘Enter 傳送、後續訊息排隊或中斷再繼續、完成音效與背景通知、手動排序，以及長文字貼上行為。輸入區支援貼上、拖放圖片和選取文字檔；超過 5,000 字元可自動轉為附件。圖片和文字存在該 worktree 的 `.context/attachments/`，新附件目錄含 Git 忽略規則。Codex 另以 `--image` 接收圖片，其他 CLI 會取得工作區檔案參照。
+
+**Usage** 和輸入框上方只顯示 CLI 實際回報的資訊。不同供應商能提供的 token、費用、上下文與額度不同；未提供的欄位顯示「—」。**Agents** 可覆寫執行檔位置，**Default models** 可為每個 CLI 單獨指定模型。
+
+## 資料與操作
+
+| 項目 | 行為 |
+|---|---|
+| 聊天 | 依 session ID 續聊，支援取消個別執行中的代理、Markdown、工具活動、草稿和較早訊息分頁。 |
+| Git | 本機 refs 建立新 branch，比對 merge-base、working tree、staged 或單筆 commit，支援單檔 stage、unstage 與提交 staged 內容。 |
+| Review | 可在 diff 的指定行留註記、列出 todo、標示完成，並將未解決回饋帶進 chat 草稿。 |
+| 檔案 | 可搜尋及預覽本機檔案、編輯 UTF-8 文字檔。儲存前比對原文，避免覆蓋已在磁碟上變更的檔案。 |
+| Checkpoint | 每個本機聊天 turn 前用獨立的 Git index 建立快照。可比對後在另外的 worktree 取回檔案，目前工作樹和後續對話可繼續使用。 |
+| 終端 | 有真正的 PTY，支援互動輸入、ANSI、調整大小、多分頁與放大。每個 PTY 暫存最近 256 KiB，前端終端保留 1,500 行 scrollback。 |
+| 外觀與快捷鍵 | 可調整配色、語言、縮放、動態效果、用量列與輸入框焦點外框，也可拖曳三欄寬度與終端高度。⌘K 搜尋、⌘N 建工作區、⌘T 開 chat、⌘R 執行／停止 action、⌘/ 顯示快捷鍵。 |
+
+正式版資料位置是 `~/Library/Application Support/dev.conductorpro.desktop/`。SQLite 保存專案、聊天和設定，`worktrees/` 存放本機 checkout。SSH 檔案在使用者展開或點選時讀取，OpenSSH 控制 socket 存於僅限目前使用者的暫存目錄。首次開啟不會匯入 Conductor 既有的資料。
+
+## 建置與驗證
+
+本次 release 在 Apple Silicon、macOS 27.3 實測，部署目標設在 macOS 13。開發需 Xcode Command Line Tools、Rust stable、Node.js 與 npm。系統提供 Git、SQLite 與 OpenSSH。Node 和 Cargo 用於建置；使用打包後的 app 時只需安裝自己要用的 AI CLI。
+
+```sh
+npm ci
+npm run dev
+```
+
+```sh
+npm test
+npm run fmt:check
+npm run test:desktop
+npm run package:mac
+```
+
+`test:desktop` 會建立隔離的 macOS 測試 app、拋棄式 Git repository、固定回應的 CLI 和僅監聽 loopback 的 SSH 伺服器。測試會操作真實 WKWebView 內的按鈕，截圖與執行結果寫進 `.context/`。正式版使用本機 ad-hoc 簽章。建置產物包含單一架構的 .app 與可解壓的 ZIP。
+
+## 專案配置
+
+```text
+ui/              工作區介面、檔案檢閱、SSH 樹、終端與 Markdown renderer
+src-tauri/src/   桌面程式、SQLite、Git、CLI、PTY、OpenSSH 與 FSEvents
+scripts/         前端建置、macOS 打包、桌面驗收與效能量測
+tests/           原生畫面驗收、隔離的 CLI/SSH fixtures 與體積預算
+docs/            研究、可重現的效能數據與功能範圍
+```
+
+[Zephium 與 Terax 架構研究](docs/research.md) · [macOS 效能量測](docs/performance.md) · [功能範圍與驗證](docs/coverage.md)

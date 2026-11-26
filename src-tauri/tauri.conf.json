@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Conductor Pro",
+  "version": "0.2.0",
+  "identifier": "dev.conductorpro.desktop",
+  "build": {
+    "beforeDevCommand": "npm run ui",
+    "beforeBuildCommand": "npm run ui",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{
+      "label": "main", "title": "Conductor Pro", "width": 1360, "height": 840,
+      "minWidth": 880, "minHeight": 560, "titleBarStyle": "Overlay", "hiddenTitle": true
+    }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true, "targets": ["app"], "category": "DeveloperTool",
+    "icon": ["icons/icon.icns", "icons/icon.png"],
+    "macOS": {"minimumSystemVersion": "13.0", "signingIdentity": "-"}
+  }
+}
