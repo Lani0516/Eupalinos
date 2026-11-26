@@ -176,40 +176,10 @@ svg {
   font-size: 14px;
   font-weight: 600;
 }
-#brand .wave {
-  color: var(--muted);
-}
-.wave {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  line-height: 1;
-  height: 28px;
+.orchestra-mark {
+  display: inline-block;
+  flex: none;
   color: var(--accent);
-}
-.wave i {
-  --dot: 3px;
-  width: var(--dot);
-  height: calc(var(--n) * 5px - 2px);
-  background: repeating-linear-gradient(
-    to top,
-    currentColor 0 3px,
-    transparent 3px 5px
-  );
-  border-radius: 0.5px;
-}
-.wave.small {
-  height: 15px;
-  gap: 1px;
-}
-.wave.small i {
-  width: 2px;
-  height: calc(var(--n) * 2.5px - 0.5px);
-  background: repeating-linear-gradient(
-    to top,
-    currentColor 0 1.8px,
-    transparent 1.8px 2.5px
-  );
 }
 #nav {
   padding: 0 7px 8px;
@@ -432,7 +402,7 @@ kbd,
   margin: 9px 0 20px;
   line-height: 1.55;
 }
-.page .wave {
+.page .orchestra-mark {
   margin-bottom: 22px;
 }
 .page-head {
