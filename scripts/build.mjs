@@ -11,6 +11,7 @@ await Promise.all(
     copyFile(`ui/${name}`, `dist/${name}`),
   ),
 );
+await copyFile("src-tauri/icons/orchestra.svg", "dist/orchestra.svg");
 await copyFile("node_modules/@xterm/xterm/css/xterm.css", "dist/terminal.css");
 await build({
   entryPoints: { main: "ui/main.js" },
