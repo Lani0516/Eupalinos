@@ -10,6 +10,11 @@ export function language(preference) {
 }
 export const L = (en, zh) => (active === "zh-Hant" ? zh : en);
 const words = {
+  "Add project": "加入專案",
+  "Enter an absolute path on the remote computer": "請輸入遠端電腦上的絕對路徑",
+  "Cannot open this folder. Check its path and permissions.":
+    "無法開啟資料夾，請檢查路徑及存取權限。",
+  "Enter a single folder name": "請輸入單一資料夾名稱",
   "Edit SSH connection": "編輯 SSH 連線",
   "Add repository to workspace": "將儲存庫加入工作區",
   Destination: "目的地",

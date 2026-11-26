@@ -13,12 +13,16 @@ export function toggleGroup(id) {
     JSON.stringify([...collapsed]),
   );
 }
+export function showProject(group) {
+  for (const id of ["my-workspaces", group])
+    if (collapsed.has(id)) toggleGroup(id);
+}
 export function drawSidebar(s, back, forward, saveOrder) {
   $("#chrome").innerHTML =
     button("left", "PanelLeft", t("Toggle sidebar")) +
     `<span>${button("back", "ArrowLeft", L("Go back", "上一步"), back ? "" : "disabled")}${button("forward", "ArrowRight", L("Go forward", "下一步"), forward ? "" : "disabled")}</span>`;
   $("#brand").innerHTML =
-    `<button class="machine" data-action="machine">${portrait(identity().profile?.avatar, machineName(), "Monitor")}<b>${esc(machineName())}</b>${icon("ChevronDown", 13)}</button><span class="machine-tools">${button("remote-form", "Unplug", t("Connect via SSH"))}${button("search", "Search", t("Search"))}</span>`;
+    `<button class="machine" data-action="machine">${portrait(identity().profile?.avatar, machineName(), "Monitor")}<b>${esc(machineName())}</b>${icon("ChevronDown", 13)}</button><span class="machine-tools">${button("search", "Search", t("Search"))}</span>`;
   $("#nav").innerHTML =
     row("home", "House", t("Home")) +
     row("create", "Plus", t("Create"), "<kbd>⌘N</kbd>");
@@ -42,12 +46,11 @@ export function drawSidebar(s, back, forward, saveOrder) {
   };
   const heading = (label) => `<div class="group-title">${esc(label)}</div>`;
   const section = (id, title, mark, rows, create, attrs = "") =>
-    `<div class="repo-group"><div class="repo-bar"><button class="repo-toggle" data-action="repo-toggle" data-id="${esc(id)}" aria-expanded="${!collapsed.has(id)}" title="${esc(title)}">${mark}<span>${esc(title)}</span><small>${rows.length || ""}</small></button>${button(create, "Plus", L("Create workspace", "建立工作區"), attrs)}</div>${collapsed.has(id) ? "" : rows.map(item).join("")}</div>`;
+    `<div class="repo-group"><div class="repo-bar"><button class="repo-toggle" data-action="repo-toggle" data-id="${esc(id)}" aria-expanded="${!collapsed.has(id)}" title="${esc(title)}">${mark}<span>${esc(title)}</span><small>${rows.length || ""}</small></button>${create ? button(create, "Plus", L("Create workspace", "建立工作區"), attrs) : ""}</div>${collapsed.has(id) ? "" : rows.map(item).join("")}</div>`;
   const pinned = items.filter((w) => w.pinned);
   let html = pinned.length
     ? heading(t("Pinned")) + pinned.map(item).join("")
     : "";
-  html += heading(t("My workspaces"));
   for (const repo of s.repos) {
     const ids = new Set(
       s.roots.filter((r) => r.repo === repo.id).map((r) => r.space),
@@ -77,17 +80,12 @@ export function drawSidebar(s, back, forward, saveOrder) {
       !w.pinned,
   );
   if (remote.length)
-    html += section(
-      "ssh",
-      t("Remote projects"),
-      icon("Unplug"),
-      remote,
-      "remote-form",
-    );
-  if (!s.repos.length && !remote.length)
-    html += row("add-repo", "FolderOpen", t("Open repository"));
+    html += section("ssh", t("Remote projects"), icon("Unplug"), remote);
+  if (!s.repos.length && !items.length)
+    html += `<p class="empty-projects">${L("No projects yet", "尚無專案")}</p>`;
   const list = $("#workspaces");
-  list.innerHTML = html;
+  const expanded = !collapsed.has("my-workspaces");
+  list.innerHTML = `<div class="workspace-heading"><button class="workspace-disclosure" data-action="repo-toggle" data-id="my-workspaces" aria-controls="workspace-projects" aria-expanded="${expanded}">${icon(expanded ? "ChevronDown" : "ChevronRight", 13)}${t("My workspaces")}</button>${button("add-project", "Plus", t("Add project"))}</div><div id="workspace-projects" ${expanded ? "" : "hidden"}>${html}</div>`;
   list.ondragstart = (e) => {
     dragId = e.target.closest('[draggable="true"]')?.dataset.id;
     if (dragId) e.dataTransfer.setData("text/plain", dragId);

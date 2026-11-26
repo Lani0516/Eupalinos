@@ -24,9 +24,13 @@ KbdInteractiveAuthentication no
 UsePAM no
 DisableForwarding yes
 AllowUsers {user}
+SetEnv "HOME={directory}/picker-home"
 """)
 (directory / "known_hosts").write_text(f"[127.0.0.1]:{port} " + (directory / "host-key.pub").read_text())
-(directory / "ssh.conf").write_text(f"""Host fixture
+includes = directory / "hosts.d"
+includes.mkdir()
+(directory / "ssh.conf").write_text(f'Include "{includes}/*.conf"\n')
+(includes / "development.conf").write_text(f"""Host fixture build-mac
   HostName 127.0.0.1
   Port {port}
   User {user}
@@ -36,5 +40,18 @@ AllowUsers {user}
   UserKnownHostsFile "{directory}/known_hosts"
   StrictHostKeyChecking yes
   BatchMode yes
+Host confirm-host
+  HostName 127.0.0.1
+  Port {port}
+  User {user}
+  IdentityFile "{directory}/client-key"
+  IdentitiesOnly yes
+  UserKnownHostsFile "{directory}/picker-known-hosts"
+  StrictHostKeyChecking ask
+Host offline-fixture
+  HostName 127.0.0.1
+  ProxyCommand /usr/bin/false
+Host *
+  ConnectTimeout 3
 """)
 os.execv("/usr/sbin/sshd", ["/usr/sbin/sshd", "-D", "-e", "-f", str(server)])

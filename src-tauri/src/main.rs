@@ -7,6 +7,7 @@ mod preferences;
 #[cfg(feature = "desktop-qa")]
 mod qa;
 mod remote;
+mod ssh_config;
 mod terminal;
 mod watcher;
 mod workspace_tools;
@@ -108,6 +109,10 @@ async fn dispatch(
             )),
             "watch" => watcher.select(&app, &db, data["root"].as_str()),
             "term_new" => terms.new_terminal(&app, &db, &sockets, &data),
+            "remote_hosts" => ssh_config::hosts(&db),
+            s if s.starts_with("remote_picker_") => {
+                remote::picker(&mut db, &sockets, &app, &terms, s, &data)
+            }
             s if s.starts_with("remote_") => remote::dispatch(&mut db, &sockets, s, &data),
             "repo_add" | "branches" | "root_add" | "status" | "files" | "file" | "save_file"
             | "diff" | "commit" | "commit_files" | "commits" | "stage" | "unstage"
