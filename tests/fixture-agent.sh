@@ -2,6 +2,11 @@
 # A deterministic Codex JSONL peer for desktop tests; no model or account needed.
 set -eu
 prompt=$(cat)
+case "$prompt" in
+  "Capture the workspace test page"|"Hold the workspace test program"|"Check the occupied Run action"|"Inspect workspace tools in Plan")
+    exec python3 "$CONDUCTOR_PRO_DATA_DIR/fixture-workspace-tools.py" "$prompt" "$@"
+    ;;
+esac
 if [ "$prompt" = "Brief fixture turn" ]; then
     sleep 1
     printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Brief turn finished."}}'

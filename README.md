@@ -16,6 +16,12 @@ open "release/Conductor Pro.app"
 - **SSH 設定**：預設讀取 OpenSSH 的設定，可使用既有 `Host`、`Port`、`IdentityFile` 和 `ProxyJump`。需要不同設定檔時，到 **Settings → Environment → OpenSSH configuration** 指定。遠端需可執行 POSIX shell 與基本 Unix 工具；Changes 面板另需 Git 和 repository 根目錄。遠端編輯和 AI CLI 可直接在遠端終端操作。
 - **工作區管理**：可釘選、命名、分組、封存、還原，或加入第二個 repository。多 repo 工作區的每個 checkout 有自己的分支、chat 與 review。封存保留 worktree 與聊天歷史，可從左下角的 Archive 重開。
 
+## 讓 agent 跑測試與截圖
+
+本機 Codex、Claude Code 和 OpenCode 聊天會自動取得工作區的 MCP 工具。在 **Settings → Repositories → 儲存庫名稱 → Actions** 設好 **Run action** 後，可直接在 Code 聊天輸入「啟動測試程式，等首頁載入後截圖給我，再停止」。網頁測試服務要監聽 `127.0.0.1` 上的 `$CONDUCTOR_PORT`。Agent 能讀到執行日誌、退出碼和 PNG，截圖也會存到目前 checkout 的 `.context/screenshots/`。
+
+Plan 聊天只提供工作區資訊與執行狀態。原生視窗截圖需要 macOS 螢幕錄製權限。Cursor 聊天可透過專案的 MCP 設定接入。[六個工具與 Cursor 設定](tools/workspace-mcp/README.md)
+
 ## 首次使用與設定
 
 首次開啟可選擇跟隨系統、石板灰、暖灰或淺色主題，以及繁體中文、English 或系統語言。三欄導覽支援上一步和略過。完成後可在 **Account → First-run guide** 重看。

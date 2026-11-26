@@ -1,7 +1,7 @@
 use crate::db::{self, arg, err, Result};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{fs::PermissionsExt, process::CommandExt},
@@ -65,14 +65,15 @@ pub fn executable(db: &rusqlite::Connection, provider: &str) -> Result<PathBuf> 
             return Err("QA can only run its deterministic agent fixture".into());
         }
     }
-    let valid = |p: &Path| {
-        p.is_absolute()
-            && p.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
     if !custom.is_empty() {
         let p = PathBuf::from(custom);
-        return if valid(&p) {
+        // Migrate the optional launcher from earlier versions, including installations
+        // where that standalone bundle has since been removed.
+        #[cfg(not(feature = "desktop-qa"))]
+        if is_workspace_launcher(&p, provider) {
+            return default_executable(provider);
+        }
+        return if valid_cli(&p) {
             Ok(p)
         } else {
             Err(format!(
@@ -80,6 +81,22 @@ pub fn executable(db: &rusqlite::Connection, provider: &str) -> Result<PathBuf> 
             ))
         };
     }
+    default_executable(provider)
+}
+fn valid_cli(p: &Path) -> bool {
+    p.is_absolute()
+        && p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+fn is_workspace_launcher(path: &Path, provider: &str) -> bool {
+    if !["codex", "claude", "opencode"].contains(&provider) {
+        return false;
+    }
+    let name = format!("conductor-pro-{provider}");
+    let matches = |p: &Path| p.file_name().and_then(|s| s.to_str()) == Some(name.as_str());
+    matches(path) || path.canonicalize().is_ok_and(|p| matches(&p))
+}
+fn default_executable(provider: &str) -> Result<PathBuf> {
     let names = if provider == "cursor" {
         vec!["agent", "cursor-agent"]
     } else {
@@ -88,7 +105,7 @@ pub fn executable(db: &rusqlite::Connection, provider: &str) -> Result<PathBuf> 
     for name in names {
         for dir in std::env::split_paths(&search_path()) {
             let path = dir.join(name);
-            if valid(&path) {
+            if valid_cli(&path) && !is_workspace_launcher(&path, provider) {
                 return Ok(path);
             }
         }
@@ -225,15 +242,35 @@ impl Jobs {
         Ok(())
     }
     pub fn shutdown(&self) {
-        for pid in self
+        // Let connected MCP servers reap their actions before forcing a hung CLI to exit.
+        let active: Vec<_> = self
             .0
             .lock()
             .unwrap()
-            .values()
-            .flatten()
-            .filter(|p| **p > 0)
-        {
-            unsafe { libc::kill(-*pid, libc::SIGKILL) };
+            .iter()
+            .filter_map(|(key, pid)| pid.filter(|p| *p > 0).map(|p| (key.clone(), p)))
+            .collect();
+        for (_, pid) in &active {
+            unsafe {
+                libc::kill(-*pid, libc::SIGTERM);
+            }
+        }
+        for _ in 0..20 {
+            if active
+                .iter()
+                .all(|(key, pid)| self.0.lock().unwrap().get(key) != Some(&Some(*pid)))
+            {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let jobs = self.0.lock().unwrap();
+        for (key, pid) in active {
+            if jobs.get(&key) == Some(&Some(pid)) {
+                unsafe {
+                    libc::kill(-pid, libc::SIGKILL);
+                }
+            }
         }
     }
 }
@@ -242,7 +279,7 @@ struct Parsed {
     session: Option<String>,
     messages: Vec<(String, String)>,
 }
-fn parse(provider: &str, v: &Value) -> Parsed {
+fn parse(provider: &str, v: &Value, started_tools: &mut HashSet<String>) -> Parsed {
     let mut out = Parsed::default();
     let ty = v["type"].as_str().unwrap_or("");
     out.session = ["thread_id", "session_id", "sessionID"]
@@ -255,6 +292,22 @@ fn parse(provider: &str, v: &Value) -> Parsed {
         }
     };
     match (provider, ty) {
+        ("codex", "item.started" | "item.completed") if v["item"]["type"] == "mcp_tool_call" => {
+            let item = &v["item"];
+            let id = item["id"].as_str();
+            // Log on start: a completion can carry several MiB of PNG data. Older peers
+            // emitting completion only still produce one activity entry.
+            let show = if ty == "item.started" {
+                id.is_some_and(|id| started_tools.insert(id.to_owned()))
+            } else {
+                !id.is_some_and(|id| started_tools.remove(id))
+            };
+            if show {
+                let server = item["server"].as_str().unwrap_or("MCP");
+                let tool = item["tool"].as_str().unwrap_or("tool");
+                add("tool", Some(&format!("{server}.{tool}")));
+            }
+        }
         ("codex", "item.completed") => {
             let i = &v["item"];
             match i["type"].as_str().unwrap_or("") {
@@ -319,14 +372,8 @@ pub fn start(app: AppHandle, data: PathBuf, jobs: Arc<Jobs>, v: &Value) -> Resul
         crate::git::checkpoint(&db, &root, &key, &dir)?;
         let model = v["model"].as_str().unwrap_or("");
         let effort = v["effort"].as_str().unwrap_or("");
-        let mut args = cli_args(
-            &provider,
-            resume.as_deref(),
-            model,
-            v["plan"].as_bool().unwrap_or(false),
-            effort,
-            &prompt,
-        );
+        let plan = v["plan"].as_bool().unwrap_or(false);
+        let mut args = cli_args(&provider, resume.as_deref(), model, plan, effort, &prompt);
         if provider == "codex" {
             let images = v["images"].as_array();
             if images.is_some_and(|imgs| imgs.len() > 8) {
@@ -369,6 +416,7 @@ pub fn start(app: AppHandle, data: PathBuf, jobs: Arc<Jobs>, v: &Value) -> Resul
         }
         let mut c = Command::new(exe);
         c.envs(db::workspace_environment(&db, &root)?);
+        crate::workspace_tools::configure(&mut c, &provider, &data, &root, plan)?;
         c.args(args)
             .current_dir(&dir)
             .process_group(0)
@@ -449,6 +497,7 @@ pub fn start(app: AppHandle, data: PathBuf, jobs: Arc<Jobs>, v: &Value) -> Resul
         let mut b = Vec::new();
         let mut spoke = false;
         let mut oversized = false;
+        let mut started_tools = HashSet::new();
         while let Ok(n) = (&mut r).take(1024 * 1024).read_until(b'\n', &mut b) {
             if n == 0 {
                 break;
@@ -465,7 +514,7 @@ pub fn start(app: AppHandle, data: PathBuf, jobs: Arc<Jobs>, v: &Value) -> Resul
             }
             if let Ok(v) = serde_json::from_slice::<Value>(&b) {
                 crate::preferences::record_usage(&db, &key, &provider, &v);
-                let e = parse(&provider, &v);
+                let e = parse(&provider, &v, &mut started_tools);
                 if let Some(session) = e.session.filter(|s| !s.starts_with('-') && s.len() < 256) {
                     let _ = db.execute(
                         "UPDATE chats SET remote_id=? WHERE id=?",
@@ -531,10 +580,12 @@ mod tests {
     }
     #[test]
     fn protocol_events() {
+        let mut started = HashSet::new();
         assert_eq!(
             parse(
                 "codex",
-                &json!({"type":"thread.started","thread_id":"test"})
+                &json!({"type":"thread.started","thread_id":"test"}),
+                &mut started
             )
             .session
             .as_deref(),
@@ -556,9 +607,27 @@ mod tests {
             ("opencode", json!({"type":"text","part":{"text":"ok"}})),
         ] {
             assert_eq!(
-                parse(p, &v).messages,
+                parse(p, &v, &mut started).messages,
                 vec![("assistant".into(), "ok".into())]
             );
         }
+    }
+
+    #[test]
+    fn mcp_activity_names_the_tool_once_without_storing_image_payloads() {
+        let mut started = HashSet::new();
+        let item = json!({"id":"one","type":"mcp_tool_call","server":"conductor_pro","tool":"capture_web_preview",
+            "result":{"content":[{"type":"image","data":"unused pixels"}]}});
+        let events = ["item.started", "item.completed", "item.completed"];
+        let messages: Vec<_> = events
+            .iter()
+            .map(|ty| parse("codex", &json!({"type":ty,"item":item}), &mut started).messages)
+            .collect();
+        assert_eq!(
+            messages[0],
+            vec![("tool".into(), "conductor_pro.capture_web_preview".into())]
+        );
+        assert!(messages[1].is_empty());
+        assert_eq!(messages[2], messages[0]); // A completed-only peer.
     }
 }

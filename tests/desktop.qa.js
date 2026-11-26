@@ -2,8 +2,8 @@
   const call = (op, data = {}) =>
     window.__TAURI_INTERNALS__.invoke("dispatch", { op, data });
   const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-  const until = async (fn, msg) => {
-    for (let i = 0; i < 160; i++) {
+  const until = async (fn, msg, attempts = 160) => {
+    for (let i = 0; i < attempts; i++) {
       const got = await fn();
       if (got) return got;
       await delay(50);
@@ -129,6 +129,15 @@
       "printf 'Archive completed\\n'",
     );
     await click('[data-repotab="Actions"]');
+    await choice(
+      '[data-pref="repo.action"]',
+      "exec python3 -u serve-workspace-preview.py",
+    );
+    await call("repo_pref", {
+      repo: r.id,
+      key: "env_file",
+      value: dir + "/mcp.env",
+    });
     await choice('[data-pref="repo.run_mode"]', "single");
     assert(
       (await call("state")).repoPrefs.some(
@@ -590,6 +599,75 @@
     assert(
       true,
       "Interrupt mode stops the held CLI turn and sends the follow-up",
+    );
+    async function toolTurn(prompt, reply) {
+      await until(
+        async () => !(await call("active")).includes(chat),
+        "Previous turn finished",
+      );
+      text(el("#prompt"), prompt);
+      await action("send");
+      await until(() => el("#view").textContent.includes(reply), reply, 400);
+      await until(
+        async () => !(await call("active")).includes(chat),
+        "Tool turn finished",
+      );
+    }
+    const manual = await call("term_new", { root, kind: "action" });
+    await toolTurn(
+      "Check the occupied Run action",
+      "The terminal already owns",
+    );
+    await call("term_close", { id: manual.id });
+    assert(
+      true,
+      "Desktop terminal and MCP respect the same single-run setting",
+    );
+    text(el("#prompt"), "Hold the workspace test program");
+    await action("send");
+    await until(
+      () =>
+        el("#view").textContent.includes(
+          "The test program is ready for cancellation.",
+        ),
+      "MCP action ready before chat cancellation",
+    );
+    await action("stop");
+    await until(
+      async () => !(await call("active")).includes(chat),
+      "Stop chat with active Run action",
+    );
+    await toolTurn(
+      "Capture the workspace test page",
+      "The Run action has stopped.",
+    );
+    assert(
+      true,
+      "Cancelling the chat releases its live server, port and run lock for the next turn",
+    );
+    const capture = Array.from(
+      document.querySelectorAll("#view .tool details"),
+    ).find((row) =>
+      row.textContent.includes("conductor_pro.capture_web_preview"),
+    );
+    assert(!!capture, "Chat records the actual bundled MCP tool name");
+    capture.open = true;
+    el("#view").scrollTop = el("#view").scrollHeight;
+    await delay(150);
+    await call("qa_capture", { name: "workspace-tools-chat" });
+    assert(
+      true,
+      "Chat discovers six built-in tools and receives the same PNG saved in the checkout",
+    );
+    await action("plan");
+    await toolTurn(
+      "Inspect workspace tools in Plan",
+      "Plan exposes workspace_info and read_run.",
+    );
+    await action("plan");
+    assert(
+      true,
+      "Plan chat advertises only read-only tools and rejects direct run and capture calls",
     );
     await call("qa_zoom_key", { key: "=" });
     await until(
