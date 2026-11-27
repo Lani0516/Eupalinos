@@ -508,7 +508,6 @@
   height: 16px;
   border-radius: 50%;
   background: var(--base);
-  transition: transform 0.14s;
 }
 .pref-control .switch[aria-checked="true"] {
   background: var(--accent);
@@ -609,7 +608,6 @@
 }
 .guide-step {
   min-height: 285px;
-  animation: guide-in 0.2s ease-out;
 }
 .guide-step > p {
   margin-bottom: 16px;
@@ -740,27 +738,49 @@
   font-size: 13px;
   color: var(--muted);
 }
-@keyframes guide-in {
+@keyframes dialog-in {
   from {
-    opacity: 0.2;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
   }
 }
-:root[data-motion="off"] .guide-step,
-:root[data-motion="off"] .switch i {
-  animation: none;
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+:root[data-motion="on"] dialog[open] {
+  animation: dialog-in 170ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+:root[data-motion="on"] #toast:not([hidden]) {
+  animation: toast-in 150ms ease-out;
+}
+:root[data-motion="on"]
+  :is(
+    .menu-row,
+    .space-row,
+    .tab,
+    .pane-tab,
+    .pref-link,
+    .picker-item,
+    .switch
+  ) {
+  transition: background-color 120ms ease-out;
+}
+:root[data-motion="on"] .switch i {
+  transition: transform 140ms ease-out;
+}
+:root[data-motion="on"] :is(.primary, .send, .icon-button) {
+  transition:
+    background-color 120ms ease-out,
+    transform 100ms ease-out;
+}
+:root[data-motion="on"] :is(.primary, .send, .icon-button):enabled:active {
+  transform: scale(0.96);
+}
+:root[data-motion="off"] :is(button, .switch i) {
   transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .guide-step,
-  .switch i {
-    animation: none;
-    transition: none;
-  }
 }
 @media (max-width: 800px) {
   .pref-shell {

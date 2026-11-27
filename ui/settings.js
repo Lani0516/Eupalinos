@@ -1,5 +1,6 @@
 import { $, esc, icon, call, providers, toast } from "./common.js";
 import { L, t } from "./locale.js";
+import { animatePaneIn } from "./motion.js";
 import {
   identity,
   machineName,
@@ -275,8 +276,8 @@ export function createSettings(ctx) {
             "motion",
             L("Transitions", "畫面轉場"),
             L(
-              "Follow the system’s Reduce Motion preference or keep transitions off.",
-              "遵循系統「減少動態效果」偏好，或關閉轉場。",
+              "Animate navigation and dialogs unless Reduce Motion is on in macOS. Choose Off for instant transitions.",
+              "切換畫面或開啟對話框時播放動畫，並遵循 macOS 的「減少動態效果」設定。選擇「關閉」即可立即切換。",
             ),
             "system",
             [
@@ -654,7 +655,7 @@ export function createSettings(ctx) {
         (r) => r[0] === id,
       )?.[1] || "General",
     );
-  function paintBody() {
+  function paintBody(enter = false) {
     const b = el.querySelector(".pref-main");
     if (!b) return;
     if (query) {
@@ -690,15 +691,16 @@ export function createSettings(ctx) {
       return;
     }
     b.innerHTML = `<h1>${esc(pageTitle(page))}</h1>${content(page)}`;
+    if (enter) animatePaneIn(el.querySelector(".pref-scroll"));
   }
-  function paint() {
+  function paint(enter = false) {
     if (screen === "guide") {
       paintGuide();
       return;
     }
     if (!screen) return;
     el.innerHTML = `<div class="pref-shell"><aside class="pref-rail"><header data-tauri-drag-region>${command("back", t("Back"), "ArrowLeft")}</header><div class="pref-machine">${portrait(identity().profile?.avatar, machineName(), "Monitor")}${esc(machineName())}</div><label class="pref-search">${icon("Search", 16)}<input id="settings-search" value="${attr(query)}" placeholder="${t("Search settings")}"><kbd>⌘ F</kbd></label><nav>${nav()}</nav></aside><div class="pref-sheet"><div class="pref-titlebar" data-tauri-drag-region></div><main class="pref-scroll"><div class="pref-main"></div></main></div></div>`;
-    paintBody();
+    paintBody(enter);
     el.querySelector("#settings-search").oninput = (e) => {
       query = e.target.value;
       paintBody();
@@ -722,7 +724,7 @@ export function createSettings(ctx) {
     page = id || "general";
     tab = repoTab;
     query = "";
-    paint();
+    paint(true);
     el.querySelector("[data-x=back]")?.focus({ preventScroll: true });
     const token = ++serial;
     const result = await Promise.all([call("providers"), call("usage")]);
@@ -751,7 +753,7 @@ export function createSettings(ctx) {
   function choiceCards(key, items, selected) {
     return `<div class="theme-options">${items.map(([v, label]) => `<button type="button" data-choice="${key}" data-value="${v}" aria-pressed="${v === selected}" class="theme-sample ${v === selected ? "chosen" : ""}"><span class="sample-panes sample-${v}"><i></i><i></i><i></i></span><span>${esc(label)} ${v === selected ? icon("Check", 14) : ""}</span></button>`).join("")}</div>`;
   }
-  function paintGuide() {
+  function paintGuide(enter = false) {
     const titles = [
       L("Make yourself at home", "設定你的工作環境"),
       L("Your workspace, in three panes", "認識工作區的三個面板"),
@@ -792,12 +794,13 @@ export function createSettings(ctx) {
       .join("")}`
           : `<p>${L("Use GitHub CLI to show repository owners, browse issues and review pull requests.", "使用 GitHub CLI 顯示儲存庫擁有者，瀏覽議題和拉取請求。")}</p>${githubControls()}${feedback ? `<p role="status">${esc(feedback)}</p>` : ""}`;
     el.innerHTML = `<div class="guide-chrome" data-tauri-drag-region></div><div class="guide-wrap"><section class="guide-card"><div class="guide-progress" aria-label="${step + 1} / 3">${titles.map((title, i) => `<span class="${i <= step ? "done" : ""}" title="${title}"></span>`).join("")}</div><div class="guide-step" data-step="${step}"><h1 tabindex="-1">${titles[step]}</h1>${body}</div><footer>${step ? command("prev", t("Back"), "ArrowLeft") : command("finish", L("Skip setup", "略過設定"))}<span></span><button class="primary" data-x="${step === 2 ? "finish" : "next"}">${step === 2 ? L("Open workspace", "進入工作區") : L("Continue", "繼續")}${icon("ArrowRight", 15)}</button></footer></section></div>`;
+    if (enter) animatePaneIn(el.querySelector(".guide-step"));
   }
   function guide() {
     activate("guide");
     step = 0;
     feedback = "";
-    paintGuide();
+    paintGuide(true);
     refreshIdentity().catch(toast);
   }
   async function mutate(key, value, owner) {
@@ -839,11 +842,13 @@ export function createSettings(ctx) {
     }
     if (screen === "guide" || ["language", "theme"].includes(key)) {
       paint();
-    } else if (
-      screen === "settings" &&
-      (key === "zoom" || el.querySelector('[data-toggle="' + key + '"]'))
-    ) {
-      paintBody();
+    } else if (screen === "settings") {
+      if (key === "zoom") paintBody();
+      else
+        el.querySelector('[data-toggle="' + key + '"]')?.setAttribute(
+          "aria-checked",
+          String(on(key)),
+        );
     }
   }
   let writes = Promise.resolve();
@@ -862,15 +867,17 @@ export function createSettings(ctx) {
     e.preventDefault();
     try {
       if (b.dataset.page) {
+        const changed = page !== b.dataset.page || !!query;
         page = b.dataset.page;
         tab = b.dataset.targetTab || "Scripts";
         query = "";
-        paint();
+        paint(changed);
         return;
       }
       if (b.dataset.repotab) {
+        const changed = tab !== b.dataset.repotab;
         tab = b.dataset.repotab;
-        paintBody();
+        paintBody(changed);
         return;
       }
       if (b.dataset.toggle) {
@@ -893,7 +900,7 @@ export function createSettings(ctx) {
       }
       if (x === "next" || x === "prev") {
         step += x === "next" ? 1 : -1;
-        paintGuide();
+        paintGuide(true);
         el.querySelector("h1")?.focus({ preventScroll: true });
         return;
       }

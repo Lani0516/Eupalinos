@@ -16,6 +16,7 @@ import {
   providers,
 } from "./common.js";
 import { L, t, language } from "./locale.js";
+import { animatePaneIn, setMotion } from "./motion.js";
 import { identity, refreshIdentity, observeIdentity } from "./identity.js";
 import { drawSidebar, toggleGroup, showProject } from "./navigation.js";
 import {
@@ -90,7 +91,7 @@ function theme() {
     });
   }
   document.documentElement.dataset.rainbow = S.settings.rainbow || "on";
-  document.documentElement.dataset.motion = S.settings.motion || "system";
+  setMotion(S.settings.motion);
   termModule?.recolor();
 }
 themeMedia.onchange = theme;
@@ -290,6 +291,7 @@ async function refreshGit() {
   S.changes = result;
   await inspector(S);
 }
+let lastView;
 async function render() {
   const t = ++renderToken;
   sidebar();
@@ -304,6 +306,15 @@ async function render() {
     $("#view").innerHTML =
       `<div class="wide-term"><div class="fhead">${button("chat", "ArrowLeft", "Return to chat")}Terminal</div><div class="term-mount" id="wide-mount"></div></div>`;
   if (t !== renderToken) return;
+  // A transcript or file can repaint many times while the same view is open.
+  const view =
+    S.screen === "file"
+      ? S.file
+      : [S.screen, S.root?.id, S.chat?.id, S.archive].join("/");
+  if (view !== lastView) {
+    lastView = view;
+    animatePaneIn($("#view"));
+  }
   await Promise.all([inspector(S), dock()]);
 }
 async function terminalModule() {
@@ -958,6 +969,10 @@ async function act(a, el) {
     case "right": {
       const hide = $("#layout").classList.toggle("hide-" + a);
       setLocal("hide-" + a, hide ? "1" : "0");
+      if (!hide) {
+        if (a === "left") animatePaneIn($("#sidebar"), "translateX(-8px)");
+        else animatePaneIn($("#inspector"), "translateX(8px)");
+      }
       tabs();
       return;
     }
@@ -1027,9 +1042,15 @@ async function act(a, el) {
       return settings("usage");
     case "preferences":
       return settings();
-    case "panel":
+    case "panel": {
+      const changed = S.panel !== id;
+      const root = S.root?.id;
       S.panel = id;
-      return inspector(S);
+      await inspector(S);
+      if (changed && S.panel === id && S.root?.id === root)
+        animatePaneIn($("#inspect-content"));
+      return;
+    }
     case "refresh":
       if (S.root?.kind === "ssh") S.remoteTree?.pages.clear();
       return refreshGit();

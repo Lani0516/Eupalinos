@@ -52,6 +52,10 @@
         el("#view").textContent.includes("Reviewed the workspace"),
         "Relaunch reopens the saved chat and transcript",
       );
+      assert(
+        document.documentElement.dataset.motion === "off",
+        "Transitions stay off after relaunch",
+      );
       const remote = (await call("state")).roots.find((r) => r.kind === "ssh");
       await click('[data-action=space][data-id="' + remote.space + '"]');
       await until(
@@ -174,6 +178,24 @@
     );
     await click('.pref-result[data-page="models"]');
     await click('[data-page="appearance"]');
+    const motion = '[data-pref="motion"]';
+    const controlTransitions = () =>
+      parseFloat(getComputedStyle(el(".pref-link")).transitionDuration) > 0;
+    assert(
+      el(motion).value === "system" &&
+        controlTransitions() ===
+          !matchMedia("(prefers-reduced-motion: reduce)").matches,
+      "Transitions follow the system preference by default",
+    );
+    await choice(motion, "off");
+    assert(
+      !controlTransitions() &&
+        getComputedStyle(el(".switch i")).transitionProperty === "none" &&
+        (await call("state")).settings.some(
+          (s) => s.key === "motion" && s.value === "off",
+        ),
+      "Turning transitions off takes effect immediately and is saved",
+    );
     await choice('[data-pref="zoom"]', "110");
     await until(
       async () =>
@@ -241,6 +263,10 @@
     assert(
       el("#picker-location").value === "local",
       "The shared project picker starts on Local",
+    );
+    assert(
+      getComputedStyle(el("#project-picker")).animationName === "none",
+      "The project picker opens without animation when transitions are off",
     );
     await click('[data-pick="repo"][data-value="' + r.id + '"]');
     await until(() => el('[name="branch"]'), "Workspace form");
