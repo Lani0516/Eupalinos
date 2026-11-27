@@ -12,7 +12,7 @@ from stdio_client import Client
 
 
 def server_command(arguments):
-    prefix = "mcp_servers.conductor_pro={command="
+    prefix = "mcp_servers.nac={command="
     entries = [v[len(prefix):] for i, v in enumerate(arguments)
                if i and arguments[i - 1] == "-c" and v.startswith(prefix)]
     assert len(entries) == 1, "Expected exactly one per-chat MCP server"
@@ -31,13 +31,13 @@ def emit(event):
 
 def exercise(prompt, argv):
     checkout = Path(os.environ["CONDUCTOR_WORKSPACE_PATH"]).resolve()
-    data = Path(os.environ["CONDUCTOR_PRO_DATA_DIR"])
+    data = Path(os.environ["NAC_DATA_DIR"])
     sequence = 0
     with Client(server_command(argv)) as client:
         def invoke(name, arguments=None, *, fail=False):
             nonlocal sequence
             sequence += 1
-            item = {"id": f"mcp-{sequence}", "type": "mcp_tool_call", "server": "conductor_pro",
+            item = {"id": f"mcp-{sequence}", "type": "mcp_tool_call", "server": "nac",
                     "tool": name, "arguments": arguments or {}, "status": "in_progress"}
             emit({"type": "item.started", "item": item})
             result = client.call(name, arguments, fail=fail)

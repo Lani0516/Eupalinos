@@ -24,6 +24,32 @@ pub fn open(dir: &Path) -> Result<Connection> {
     db.execute_batch("PRAGMA foreign_keys=ON;").map_err(err)?;
     Ok(db)
 }
+// Called under the new app lock. Snapshot SQLite (including committed WAL data)
+// while preserving absolute checkout paths and Git worktree registrations.
+pub fn import_legacy(dir: &Path) -> Result<()> {
+    let target = dir.join("workspace.sqlite3");
+    let legacy = dir.with_file_name("dev.conductorpro.desktop");
+    let source = legacy.join("workspace.sqlite3");
+    if target.try_exists().map_err(err)? || !source.try_exists().map_err(err)? {
+        return Ok(());
+    }
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(legacy.join("app.lock"))
+        .map_err(err)?;
+    fs2::FileExt::try_lock_exclusive(&lock)
+        .map_err(|e| format!("Close the previous NAC app before importing its database: {e}"))?;
+    let db = Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(err)?;
+    let snapshot = tempfile::NamedTempFile::new_in(dir).map_err(err)?;
+    db.backup(rusqlite::MAIN_DB, snapshot.path(), None)
+        .map_err(err)?;
+    snapshot.persist_noclobber(target).map_err(err)?;
+    Ok(())
+}
+
 pub fn init(dir: &Path) -> Result<()> {
     fs::create_dir_all(dir).map_err(err)?;
     let db = open(dir)?;
@@ -123,6 +149,7 @@ pub fn workspace_environment(db: &Connection, key: &str) -> Result<Vec<(String, 
             if k.is_empty()
                 || k.as_bytes()[0].is_ascii_digit()
                 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || k.starts_with("NAC_")
                 || k.starts_with("CONDUCTOR_")
             {
                 return Err("Invalid environment variable name".into());
@@ -324,5 +351,39 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
             Ok(Value::Null)
         }
         _ => Err("Unknown action".into()),
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn imports_committed_wal_once_and_preserves_old_checkout_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = temp.path().join("dev.conductorpro.desktop");
+        let new = temp.path().join("dev.nac.desktop");
+        init(&old).unwrap();
+        fs::create_dir(&new).unwrap();
+        let db = open(&old).unwrap();
+        let checkout = old.join("worktrees/space/repo");
+        fs::create_dir_all(&checkout).unwrap();
+        db.execute(
+            "INSERT INTO roots(id,path,branch,base) VALUES('old',?1,'feature','main')",
+            [checkout.to_str().unwrap()],
+        )
+        .unwrap();
+        db.execute("INSERT INTO settings VALUES('lang','zh')", [])
+            .unwrap();
+        import_legacy(&new).unwrap();
+        let migrated = open(&new).unwrap();
+        assert_eq!(root(&migrated, "old").unwrap(), checkout);
+        assert_eq!(setting(&migrated, "lang"), "zh");
+        migrated
+            .execute("UPDATE settings SET value='en'", [])
+            .unwrap();
+        import_legacy(&new).unwrap();
+        assert_eq!(setting(&migrated, "lang"), "en");
+        assert_eq!(setting(&db, "lang"), "zh");
     }
 }

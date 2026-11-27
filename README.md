@@ -52,7 +52,9 @@ GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的�
 | 終端 | 有真正的 PTY，支援互動輸入、ANSI、調整大小、多分頁與放大。每個 PTY 暫存最近 256 KiB，前端終端保留 1,500 行 scrollback。 |
 | 外觀與快捷鍵 | 可調整配色、語言、縮放、動態效果、用量列與輸入框焦點外框，也可拖曳三欄寬度與終端高度。⌘K 搜尋、⌘N 建工作區、⌘T 開 chat、⌘R 執行／停止 action、⌘/ 顯示快捷鍵。 |
 
-從 Conductor Pro 更新到 NAC 時會沿用原本的 Bundle ID 和資料目錄 `~/Library/Application Support/dev.conductorpro.desktop/`。SQLite 保存專案、聊天和設定，`worktrees/` 存放本機 checkout。SSH 檔案在使用者展開或點選時讀取，OpenSSH 控制 socket 存於僅限目前使用者的暫存目錄。首次開啟不會匯入 Conductor 既有的資料。
+NAC 的本機 workspace 建立在 `~/NAC/workspaces/<space ID>/<repo 名稱>-<短 ID>/`。專案清單、聊天與設定存在 `~/Library/Application Support/dev.nac.desktop/workspace.sqlite3`。升級時，若新位置尚無資料庫，NAC 會從舊的 `dev.conductorpro.desktop` 目錄複製資料庫；既有 checkout 沿用原路徑，可保留未提交的修改。請保留仍有 checkout 的舊目錄。升級前請先送出或另存草稿與排隊中的訊息，這些內容由舊版 WebView 在本機另外儲存。設定 `NAC_DATA_DIR` 可指定獨立的資料目錄，其 workspace 會建立在該目錄的 `workspaces/` 下。
+
+SSH 檔案在使用者展開或點選時讀取，OpenSSH 控制 socket 存於僅限目前使用者的暫存目錄。首次開啟不會匯入 Conductor 既有的資料。
 
 ## 建置與驗證
 

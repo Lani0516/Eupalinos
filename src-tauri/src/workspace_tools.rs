@@ -2,7 +2,7 @@ use crate::{
     agent,
     db::{self, err, Result},
 };
-use conductor_pro_tools::DesktopCheckout;
+use nac_tools::DesktopCheckout;
 use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
@@ -22,10 +22,10 @@ pub fn configure(
     if provider == "cursor" {
         // Cursor reads a project/user-approved mcp.json. Its interpolated values bind that
         // static entry to this launch even if other chats use a different checkout or mode.
-        cli.env("CONDUCTOR_PRO_MCP_EXECUTABLE", executable)
-            .env("CONDUCTOR_PRO_MCP_DATABASE", database)
-            .env("CONDUCTOR_PRO_MCP_ROOT", root)
-            .env("CONDUCTOR_PRO_MCP_MODE", mode);
+        cli.env("NAC_MCP_EXECUTABLE", executable)
+            .env("NAC_MCP_DATABASE", database)
+            .env("NAC_MCP_ROOT", root)
+            .env("NAC_MCP_MODE", mode);
         return Ok(());
     }
     let args = [
@@ -38,7 +38,7 @@ pub fn configure(
         root.into(),
         mode.into(),
     ];
-    conductor_pro_tools::register_chat_server(cli, provider, &executable, &args).map_err(err)
+    nac_tools::register_chat_server(cli, provider, &executable, &args).map_err(err)
 }
 
 // This branch runs before Tauri creates a window, opens the main database or takes the app
@@ -46,7 +46,7 @@ pub fn configure(
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let mut args = args.peekable();
     if args.peek().map(|s| s.as_os_str()) != Some(OsStr::new("--desktop-chat")) {
-        return conductor_pro_tools::run(args).map_err(err);
+        return nac_tools::run(args).map_err(err);
     }
     args.next();
     let database = PathBuf::from(args.next().ok_or("Missing chat database")?);
@@ -78,7 +78,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         ),
     );
     drop(db);
-    conductor_pro_tools::serve_desktop(checkout, path, action, environment, plan).map_err(err)
+    nac_tools::serve_desktop(checkout, path, action, environment, plan).map_err(err)
 }
 
 #[cfg(test)]
@@ -100,8 +100,8 @@ mod tests {
             let opts = cli.get_args().collect::<Vec<_>>();
             assert_eq!(opts[0], "--mcp-config");
             let config: Value = serde_json::from_str(opts[1].to_str().unwrap()).unwrap();
-            assert_eq!(config["mcpServers"]["conductor_pro"]["args"], json!(args));
-            assert_eq!(config["mcpServers"]["conductor_pro"]["env"], json!({}));
+            assert_eq!(config["mcpServers"]["nac"]["args"], json!(args));
+            assert_eq!(config["mcpServers"]["nac"]["env"], json!({}));
 
             let mut cli = Command::new("opencode");
             cli.env(
@@ -119,9 +119,7 @@ mod tests {
             assert_eq!(config["mcp"]["existing"]["enabled"], false);
             assert_eq!(config["autoupdate"], false);
             assert_eq!(
-                &config["mcp"]["conductor_pro"]["command"]
-                    .as_array()
-                    .unwrap()[1..],
+                &config["mcp"]["nac"]["command"].as_array().unwrap()[1..],
                 json!(args).as_array().unwrap()
             );
 
@@ -131,9 +129,9 @@ mod tests {
                 .get_envs()
                 .map(|(k, v)| (k.to_str().unwrap(), v.unwrap()))
                 .collect();
-            assert_eq!(env["CONDUCTOR_PRO_MCP_DATABASE"], database.as_os_str());
-            assert_eq!(env["CONDUCTOR_PRO_MCP_ROOT"], root);
-            assert_eq!(env["CONDUCTOR_PRO_MCP_MODE"], mode);
+            assert_eq!(env["NAC_MCP_DATABASE"], database.as_os_str());
+            assert_eq!(env["NAC_MCP_ROOT"], root);
+            assert_eq!(env["NAC_MCP_MODE"], mode);
         }
     }
 }

@@ -47,7 +47,7 @@ printf '#!/bin/sh\nexit 99\n' > "$qa_dir/fixture-bin/brew"
 chmod 700 "$qa_dir/fixture-bin/brew"
 git -C "$qa_dir/fixture" remote add origin https://github.com/other-owner/fixture.git
 # A separate bundle name and ID isolate both SQLite and the WKWebView data store.
-npx --no-install tauri build --bundles app --features desktop-qa --config '{"identifier":"dev.conductorpro.qa","productName":"NAC QA"}'
+npx --no-install tauri build --bundles app --features desktop-qa --config '{"identifier":"dev.nac.qa","productName":"NAC QA"}'
 qa_app="$PWD/src-tauri/target/release/bundle/macos/NAC QA.app"
 qa_binary=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$qa_app/Contents/Info.plist")
 qa_exec="$qa_app/Contents/MacOS/$qa_binary"
@@ -64,7 +64,7 @@ quit_app(){
 }
 trap cleanup EXIT
 launch(){
-    CONDUCTOR_PRO_DATA_DIR="$qa_dir" "$qa_exec" >"$qa_dir/stderr.log" 2>&1 &
+    NAC_DATA_DIR="$qa_dir" "$qa_exec" >"$qa_dir/stderr.log" 2>&1 &
     qa_pid=$!
     for ((i=0;i<400;i++)); do
         [[ -e "$qa_dir/result.json" ]] && break

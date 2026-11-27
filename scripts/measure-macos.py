@@ -81,7 +81,7 @@ def measure(bundle, seconds, fixture=None):
         log = Path(temp, "startup.log")
         start = time.monotonic()
         subprocess.run(["open", "-n", "-g", "-a", str(bundle), "--env",
-                        f"CONDUCTOR_PRO_DATA_DIR={temp}", "--env", "CONDUCTOR_PRO_TIMING=1", "--env", f"PATH={bench_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
+                        f"NAC_DATA_DIR={temp}", "--env", "NAC_TIMING=1", "--env", f"PATH={bench_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
                         "--stderr", str(log)], check=True)
         pid = None
         try:

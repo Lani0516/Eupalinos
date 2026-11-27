@@ -208,7 +208,7 @@ impl Terminals {
         cmd.env("TERM", "xterm-256color");
         let mut terms = self.0.lock().unwrap();
         let lease = if kind == "action" {
-            Some(conductor_pro_tools::lock_run_action(db, root).map_err(err)?)
+            Some(nac_tools::lock_run_action(db, root).map_err(err)?)
         } else {
             None
         };

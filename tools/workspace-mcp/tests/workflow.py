@@ -157,7 +157,7 @@ def desktop_launchers(executable, root):
     bin_dir = root / "fixture-cli"
     bin_dir.mkdir()
     env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
-               CONDUCTOR_PRO_DATA_DIR=str(data), CONDUCTOR_WORKSPACE_PATH=str(root),
+               NAC_DATA_DIR=str(data), CONDUCTOR_WORKSPACE_PATH=str(root),
                CONDUCTOR_WORKSPACE_ID="our-space", CONDUCTOR_PORT="14000",
                OPENCODE_CONFIG_CONTENT='{"autoupdate":false, /* keep */ "mcp":{"existing":{"enabled":false}},}')
     for provider in ["codex", "claude", "opencode"]:
@@ -165,7 +165,7 @@ def desktop_launchers(executable, root):
         stub.write_text('#!/usr/bin/env python3\nimport json, os, sys\n'
                         'print(json.dumps([sys.argv[1:], os.getenv("OPENCODE_CONFIG_CONTENT")]))\n')
         stub.chmod(0o700)
-        launcher = executable.with_name("conductor-pro-" + provider)
+        launcher = executable.with_name("nac-" + provider)
 
         def invoke(args):
             return json.loads(subprocess.check_output([launcher, *args], cwd=root, env=env, timeout=5))
@@ -176,7 +176,7 @@ def desktop_launchers(executable, root):
                 args = ["--sandbox", "read-only" if plan else "workspace-write", "exec", "resume", "--json", "session", "-"]
                 forwarded, _ = invoke(args)
                 assert forwarded[0] == "-c" and forwarded[2:] == args
-                prefix = "mcp_servers.conductor_pro={command="
+                prefix = "mcp_servers.nac={command="
                 assert forwarded[1].startswith(prefix)
                 config = forwarded[1][len(prefix):]
                 server, end = json.JSONDecoder().raw_decode(config)
@@ -189,7 +189,7 @@ def desktop_launchers(executable, root):
                 args = ["-p", "--output-format", "stream-json", "--permission-mode", "plan" if plan else "default"]
                 forwarded, _ = invoke(args)
                 assert forwarded[0] == "--mcp-config" and forwarded[2:] == args
-                config = json.loads(forwarded[1])["mcpServers"]["conductor_pro"]
+                config = json.loads(forwarded[1])["mcpServers"]["nac"]
                 assert config["env"]["CONDUCTOR_WORKSPACE_ID"] == "our-space"
                 server, server_args = config["command"], config["args"]
             else:
@@ -198,8 +198,8 @@ def desktop_launchers(executable, root):
                 assert forwarded == args
                 config = json.loads(inline)
                 assert config["mcp"]["existing"] == {"enabled": False} and config["autoupdate"] is False
-                assert config["mcp"]["conductor_pro"]["environment"]["CONDUCTOR_PORT"] == "14000"
-                server, *server_args = config["mcp"]["conductor_pro"]["command"]
+                assert config["mcp"]["nac"]["environment"]["CONDUCTOR_PORT"] == "14000"
+                server, *server_args = config["mcp"]["nac"]["command"]
             with Client([server, *server_args]) as client:
                 assert client.call("workspace_info")["structuredContent"]["readOnly"] is plan
                 if plan:

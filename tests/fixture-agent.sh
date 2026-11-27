@@ -4,7 +4,7 @@ set -eu
 prompt=$(cat)
 case "$prompt" in
   "Capture the workspace test page"|"Hold the workspace test program"|"Check the occupied Run action"|"Inspect workspace tools in Plan")
-    exec python3 "$CONDUCTOR_PRO_DATA_DIR/fixture-workspace-tools.py" "$prompt" "$@"
+    exec python3 "$NAC_DATA_DIR/fixture-workspace-tools.py" "$prompt" "$@"
     ;;
 esac
 if [ "$prompt" = "Brief fixture turn" ]; then

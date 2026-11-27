@@ -57,10 +57,9 @@ pub fn executable(db: &rusqlite::Connection, provider: &str) -> Result<PathBuf> 
     let custom = db::setting(db, provider);
     #[cfg(feature = "desktop-qa")]
     {
-        let permitted = PathBuf::from(
-            std::env::var_os("CONDUCTOR_PRO_DATA_DIR").ok_or("QA data directory missing")?,
-        )
-        .join("fixture-agent");
+        let permitted =
+            PathBuf::from(std::env::var_os("NAC_DATA_DIR").ok_or("QA data directory missing")?)
+                .join("fixture-agent");
         if provider != "codex" || Path::new(&custom) != permitted {
             return Err("QA can only run its deterministic agent fixture".into());
         }
@@ -92,8 +91,13 @@ fn is_workspace_launcher(path: &Path, provider: &str) -> bool {
     if !["codex", "claude", "opencode"].contains(&provider) {
         return false;
     }
-    let name = format!("conductor-pro-{provider}");
-    let matches = |p: &Path| p.file_name().and_then(|s| s.to_str()) == Some(name.as_str());
+    let name = format!("nac-{provider}");
+    let legacy = format!("conductor-pro-{provider}");
+    let matches = |p: &Path| {
+        p.file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s == name || s == legacy)
+    };
     matches(path) || path.canonicalize().is_ok_and(|p| matches(&p))
 }
 fn default_executable(provider: &str) -> Result<PathBuf> {
@@ -616,7 +620,7 @@ mod tests {
     #[test]
     fn mcp_activity_names_the_tool_once_without_storing_image_payloads() {
         let mut started = HashSet::new();
-        let item = json!({"id":"one","type":"mcp_tool_call","server":"conductor_pro","tool":"capture_web_preview",
+        let item = json!({"id":"one","type":"mcp_tool_call","server":"nac","tool":"capture_web_preview",
             "result":{"content":[{"type":"image","data":"unused pixels"}]}});
         let events = ["item.started", "item.completed", "item.completed"];
         let messages: Vec<_> = events
@@ -625,7 +629,7 @@ mod tests {
             .collect();
         assert_eq!(
             messages[0],
-            vec![("tool".into(), "conductor_pro.capture_web_preview".into())]
+            vec![("tool".into(), "nac.capture_web_preview".into())]
         );
         assert!(messages[1].is_empty());
         assert_eq!(messages[2], messages[0]); // A completed-only peer.
