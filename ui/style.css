@@ -649,6 +649,9 @@ kbd,
 #inspect-tabs .pane-tab {
   padding: 0 8px;
 }
+#inspect-tabs > .icon-button {
+  align-self: center;
+}
 .pane-tab small {
   margin-left: 4px;
   color: var(--dim);
