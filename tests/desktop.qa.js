@@ -22,6 +22,11 @@
     e.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const results = [];
+  const uiFailures = [];
+  const checkUI = (ok, name) => {
+    if (ok) results.push(name);
+    else uiFailures.push(name);
+  };
   const assert = (ok, n) => {
     if (!ok) throw Error(n);
     results.push(n);
@@ -111,6 +116,43 @@
     );
     await click('[data-x="finish"]');
     assert(el("#experience").hidden, "Finish first-run guide");
+    // The QA bundle can reuse its WebKit store across runs.
+    for (const side of ["left", "right"]) {
+      if (el("#layout").classList.contains("hide-" + side))
+        await click('#tabs [data-action="' + side + '"]');
+    }
+    const lights = await call("qa_traffic_lights");
+    const [[closeLeft, closeTop], [, minimizeTop], [, zoomTop, lightsRight]] =
+      lights;
+    assert(
+      Math.abs(closeLeft - 14) < 1 &&
+        Math.abs(closeTop - 15) < 2 &&
+        Math.abs(closeTop - minimizeTop) < 1 &&
+        Math.abs(closeTop - zoomTop) < 1,
+      "Native traffic lights are inset and level: " + JSON.stringify(lights),
+    );
+    for (const key of ["-", "-", "-"]) await call("qa_zoom_key", { key });
+    await until(
+      async () => Math.abs((await call("qa_zoom_value")) - 0.7) < 0.01,
+      "Set minimum webview zoom",
+    );
+    const sidebarToggleClearsLights = (selector) =>
+      el(selector).getBoundingClientRect().left * 0.7 >= lightsRight + 4;
+    assert(
+      sidebarToggleClearsLights('#chrome [data-action="left"]'),
+      "Sidebar toggle clears native controls at minimum zoom",
+    );
+    await click('#chrome [data-action="left"]');
+    assert(
+      sidebarToggleClearsLights('#tabs [data-action="left"]'),
+      "Show-sidebar toggle clears native controls at minimum zoom",
+    );
+    await click('#tabs [data-action="left"]');
+    await call("qa_zoom_key", { key: "0" });
+    await until(
+      async () => Math.abs((await call("qa_zoom_value")) - 1) < 0.01,
+      "Restore zoom before testing onboarding settings",
+    );
     assert(
       document.title === "NAC" &&
         el(".page h1")?.textContent === "Welcome to NAC",
@@ -177,7 +219,17 @@
       "Search matches control labels",
     );
     await click('.pref-result[data-page="models"]');
-    await click('[data-page="appearance"]');
+    text(el("#settings-search"), "reasoning");
+    el("#settings-search").focus();
+    el("#settings-search").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    checkUI(
+      el("#settings-search").value === "" &&
+        document.activeElement === el("#settings-search"),
+      "Clearing settings search keeps the keyboard in the search field",
+    );
+    el('[data-page="appearance"]').click();
     const motion = '[data-pref="motion"]';
     const controlTransitions = () =>
       parseFloat(getComputedStyle(el(".pref-link")).transitionDuration) > 0;
@@ -187,6 +239,25 @@
           !matchMedia("(prefers-reduced-motion: reduce)").matches,
       "Transitions follow the system preference by default",
     );
+    assert(
+      el(".pref-scroll")
+        .getAnimations()
+        .some((a) => a.id === "pane-enter") ===
+        !matchMedia("(prefers-reduced-motion: reduce)").matches,
+      "Settings navigation animates according to the system preference",
+    );
+    const rainbow = '[data-toggle="rainbow"]';
+    el(rainbow).focus();
+    await click(rainbow);
+    await until(
+      () => el(rainbow).getAttribute("aria-checked") === "false",
+      "Disable composer border colors",
+    );
+    checkUI(
+      document.activeElement === el(rainbow),
+      "Toggling a setting keeps keyboard focus on its switch",
+    );
+    await click(rainbow);
     await choice(motion, "off");
     assert(
       !controlTransitions() &&
@@ -196,6 +267,33 @@
         ),
       "Turning transitions off takes effect immediately and is saved",
     );
+    await choice('[data-pref="language"]', "zh-Hant");
+    await click('[data-x="back"]');
+    await until(() => !el("#layout").inert, "Close localized settings");
+    await click('#brand [data-action="search"]');
+    text(el("#query"), "已封存的工作區");
+    checkUI(
+      el('#results [data-action="archive"]')?.textContent.includes(
+        "已封存的工作區",
+      ),
+      "Quick search matches translated commands",
+    );
+    const query = el("#query");
+    query.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    checkUI(
+      document.activeElement === el('#results [data-action="archive"]'),
+      "Quick search can move focus to a result with the arrow keys",
+    );
+    await action("dismiss");
+    await action("preferences");
+    await click('[data-page="appearance"]');
+    await choice('[data-pref="language"]', "en");
     await choice('[data-pref="zoom"]', "110");
     await until(
       async () =>
@@ -246,7 +344,18 @@
       "Repository artwork comes from its owner, independently of the signed-in user",
     );
     await click('[data-x="back"]');
+    await until(
+      () => !el("#layout").inert,
+      "Close settings before using the sidebar",
+    );
     const toggle = '[data-action="repo-toggle"][data-id="my-workspaces"]';
+    const addProject = el('.workspace-heading [data-action="add-project"]');
+    checkUI(
+      getComputedStyle(addProject).opacity === "1" &&
+        getComputedStyle(addProject).pointerEvents !== "none",
+      "The sidebar add-project control is visible without hovering",
+    );
+    if (el("#workspace-projects").hidden) await click(toggle);
     await click(toggle);
     assert(
       el(toggle).getAttribute("aria-expanded") === "false" &&
@@ -286,6 +395,11 @@
       () => el(".repo-toggle .portrait img"),
       "Render owner avatar in repository sidebar",
     );
+    await action("preferences");
+    await click('[data-page="appearance"]');
+    await choice(motion, "system");
+    await click('[data-x="back"]');
+    await until(() => el("#prompt"), "Return to chat with system transitions");
     const paste = new DataTransfer();
     paste.setData("text/plain", "A".repeat(5001));
     el("#prompt").dispatchEvent(
@@ -354,7 +468,25 @@
       () => el('[data-action="file"][data-path="src/navigation.ts"]'),
       "Filter repository files",
     );
+    el("#file-filter").focus();
+    el("#file-filter").setSelectionRange(3, 3);
+    await click('#inspect-tabs [data-action="refresh"]');
+    await until(
+      () => el('[data-action="file"][data-path="src/navigation.ts"]'),
+      "Refresh filtered files",
+    );
+    checkUI(
+      document.activeElement === el("#file-filter") &&
+        el("#file-filter").selectionStart === 3,
+      "Refreshing workspace files keeps the filter and cursor active",
+    );
     await click('[data-action="file"][data-path="src/navigation.ts"]');
+    checkUI(
+      el('[data-action="file"][data-path="src/navigation.ts"]')?.getAttribute(
+        "aria-current",
+      ) === "true",
+      "The file inspector marks the open file",
+    );
     assert(
       el(".file-code").textContent.includes("activeWorkspace"),
       "Read changed file",
@@ -427,6 +559,24 @@
       "PTY output",
     );
     assert(true, "Round trip through a real interactive PTY");
+    await click('[data-action="panel"][data-id="files"]');
+    await click('[data-action="file"][data-path="src/navigation.ts"]');
+    await action("wide");
+    await until(() => el("#wide-mount .xterm"), "Expand a running terminal");
+    await click('#tabs [data-action="right"]');
+    const collapse = el('#view [data-action="wide"]');
+    checkUI(
+      collapse?.getBoundingClientRect().width > 0,
+      "An expanded terminal can collapse with the inspector hidden",
+    );
+    if (collapse) await click('#view [data-action="wide"]');
+    else await action("wide");
+    await click('#tabs [data-action="right"]');
+    checkUI(
+      el(".file-code")?.textContent.includes("activeWorkspace"),
+      "Collapsing an expanded terminal returns to the file being reviewed",
+    );
+    if (el(".file-code")) await action("chat");
     await action("term-close");
     await click("#dialog [type=submit]");
     await call("setting", { key: "ssh_config", value: dir + "/ssh.conf" });
@@ -655,7 +805,15 @@
     const data = Uint8Array.from(atob(await call("qa_sample_image")), (c) =>
       c.charCodeAt(0),
     );
-    pasteImage.items.add(new File([data], "image.png", { type: "image/png" }));
+    pasteImage.items.add(
+      new File(
+        [data],
+        "workspace-preview-" + "verylongname".repeat(17) + ".png",
+        {
+          type: "image/png",
+        },
+      ),
+    );
     el("#prompt").dispatchEvent(
       new ClipboardEvent("paste", {
         clipboardData: pasteImage,
@@ -670,6 +828,11 @@
     text(el("#prompt"), "Review the attached workspace preview.");
     el("#prompt").focus();
     await delay(240);
+    checkUI(
+      el(".chip [data-action=remove-clip]").getBoundingClientRect().right <=
+        el(".composer-box").getBoundingClientRect().right,
+      "A long attachment name leaves its remove button inside the composer",
+    );
     await call("qa_capture", { name: "composer" });
     await action("remove-clip");
     text(el("#prompt"), "");
@@ -825,6 +988,50 @@
       true,
       "Plan chat advertises only read-only tools and rejects direct run and capture calls",
     );
+    const chatTitle = "A long model name " + "configuration-".repeat(12);
+    await call("setting", { key: "model_codex", value: chatTitle });
+    const otherChats = [];
+    for (let i = 0; i < 10; i++) {
+      const id = await call("new_chat", { root, provider: "codex" });
+      await call("rename_chat", {
+        chat: id,
+        name: "Navigation follow-up " + i,
+      });
+      otherChats.push(id);
+    }
+    await action("preferences");
+    await click('[data-page="appearance"]');
+    await choice('[data-pref="zoom"]', "160");
+    await choice(motion, "off");
+    await click('[data-x="back"]');
+    const currentSpace = state.roots.find((r) => r.id === root).space;
+    await click(
+      '#workspaces [data-action="space"][data-id="' + currentSpace + '"]',
+    );
+    await click(
+      '[data-action="switch-chat"][data-id="' + otherChats.at(-1) + '"]',
+    );
+    const strip = el(".tab-strip"),
+      activeTab = el(".tab.on");
+    checkUI(
+      strip.scrollWidth > strip.clientWidth &&
+        activeTab.offsetWidth >= 85 &&
+        activeTab.getBoundingClientRect().right <=
+          strip.getBoundingClientRect().right + 1,
+      "Overflowing chat tabs retain readable widths and reveal the selected chat",
+    );
+    checkUI(
+      el(".send").getBoundingClientRect().right <=
+        el(".composer-box").getBoundingClientRect().right,
+      "Send stays visible with a long model name at 160% zoom",
+    );
+    await click('[data-action="switch-chat"][data-id="' + chat + '"]');
+    await call("setting", { key: "model_codex", value: "" });
+    await call("qa_zoom_key", { key: "0" });
+    await until(
+      async () => Math.abs((await call("qa_zoom_value")) - 1) < 0.01,
+      "Restore actual size after testing the composer",
+    );
     await call("qa_zoom_key", { key: "=" });
     await until(
       async () => Math.abs((await call("qa_zoom_value")) - 1.1) < 0.01,
@@ -832,16 +1039,25 @@
     );
     const frame = await call("qa_frame");
     assert(frame[0] > 800 && frame[1] > 500, "Native desktop window");
-    await call("qa_done", { ok: true, results, root, chat });
+    await call("qa_done", {
+      ok: uiFailures.length === 0,
+      results,
+      uiFailures,
+      root,
+      chat,
+    });
   } catch (e) {
     await call("qa_done", {
       ok: false,
       error: String(e),
       stack: e.stack,
       results,
+      uiFailures,
       view: el("#view")?.textContent?.slice(-350),
       dialog: el("#dialog")?.textContent?.slice(-350),
       toast: el("#toast")?.textContent,
+      layout: el("#layout")?.className,
+      focus: document.activeElement?.outerHTML.split(">")[0],
     });
   }
 })();

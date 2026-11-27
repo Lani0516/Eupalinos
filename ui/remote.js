@@ -15,7 +15,7 @@ export async function remoteInspector(s) {
   const current = () => n === revision && s.root?.id === root;
   const tree = (s.remoteTree ??= newTree());
   $("#githead").innerHTML =
-    `<span class="branch-label" title="${esc(s.root.host + ":" + s.root.path)}">${icon("Unplug", 15)}${esc(s.root.host)}</span>${button("remote-reconnect", "RefreshCw", "Reconnect SSH")}${button("right", "PanelRight", "Hide inspector")}`;
+    `<span class="branch-label" title="${esc(s.root.host + ":" + s.root.path)}">${icon("Unplug", 15)}${esc(s.root.host)}</span>${button("remote-reconnect", "RefreshCw", "Reconnect SSH")}`;
   $("#inspect-tabs").innerHTML =
     `<button data-action="panel" data-id="files" class="pane-tab ${s.panel !== "changes" ? "on" : ""}">${t("All files")}</button><button data-action="panel" data-id="changes" class="pane-tab ${s.panel === "changes" ? "on" : ""}">${t("Changes")}</button><span class="spacer"></span>${button("refresh", "RefreshCw", "Refresh remote files")}`;
   const body = $("#inspect-content");

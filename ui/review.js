@@ -1,12 +1,13 @@
 import { L, t } from "./locale.js";
 import { $, button, call, esc, icon, row } from "./common.js";
-export function fileRows(items, action, status = false) {
+export function fileRows(items, action, status = false, selectedPath) {
   return items
     .map((item) => {
       const path = status ? item.path : item;
       const slash = path.lastIndexOf("/");
       const tag = status ? item.status.trim() : "";
-      return `<button class="inspect-line" data-action="${action}" data-path="${esc(path)}" title="${esc(path)}">${icon(status ? "FileDiff" : "File", 14)}<span><span class="file-path">${esc(path.slice(0, slash + 1))}</span>${esc(path.slice(slash + 1))}</span>${tag ? `<b class="tag ${tag.includes("D") ? "removed" : ""}">${esc(tag)}</b>` : ""}</button>`;
+      const selected = selectedPath === path;
+      return `<button class="inspect-line${selected ? " active-row" : ""}"${selected ? ' aria-current="true"' : ""} data-action="${action}" data-path="${esc(path)}" title="${esc(path)}">${icon(status ? "FileDiff" : "File", 14)}<span><span class="file-path">${esc(path.slice(0, slash + 1))}</span>${esc(path.slice(slash + 1))}</span>${tag ? `<b class="tag ${tag.includes("D") ? "removed" : ""}">${esc(tag)}</b>` : ""}</button>`;
     })
     .join("");
 }
@@ -17,7 +18,7 @@ export async function inspector(s) {
   const token = ++epoch,
     root = s.root?.id;
   $("#githead").innerHTML =
-    `<span class="branch-label">${icon("GitBranch", 15)}${esc(s.root?.branch || t("Source control"))}</span>${root ? button("gitmenu", "Ellipsis", "Git actions") : ""}${button("right", "PanelRight", "Hide inspector")}`;
+    `<span class="branch-label">${icon("GitBranch", 15)}${esc(s.root?.branch || t("Source control"))}</span>${root ? button("gitmenu", "Ellipsis", "Git actions") : ""}`;
   $("#inspect-tabs").innerHTML =
     [
       ["files", "All files"],
@@ -35,11 +36,13 @@ export async function inspector(s) {
     return;
   }
   if (s.panel === "changes") {
+    const selected =
+      s.screen === "file" && s.file?.kind === "diff" ? s.file.path : undefined;
     el.innerHTML = !s.changes
       ? empty("GitCompareArrows", "Reading workspace changes…")
       : s.changes?.error
         ? empty("CircleHelp", s.changes.error)
-        : fileRows(s.changes?.items || [], "diff", true) ||
+        : fileRows(s.changes?.items || [], "diff", true, selected) ||
           empty("GitCompareArrows", "Working tree is clean");
     if (s.changes?.truncated)
       el.insertAdjacentHTML(
@@ -47,28 +50,40 @@ export async function inspector(s) {
         '<div class="hint">Showing the first changes.</div>',
       );
   } else if (s.panel === "files") {
-    el.innerHTML =
-      '<input id="file-filter" class="filter-input" aria-label="Filter files" placeholder="Find file…"><div id="file-results"></div>';
-    const input = $("#file-filter");
+    if (el.dataset.filesRoot !== root || !el.querySelector("#file-filter")) {
+      el.innerHTML =
+        '<input id="file-filter" class="filter-input"><div id="file-results"></div>';
+      el.dataset.filesRoot = root;
+    }
+    const input = $("#file-filter"),
+      results = $("#file-results");
     input.placeholder = t("Find file…");
+    input.setAttribute("aria-label", t("Filter files"));
     let revision = 0;
-    input.value = s.fileQuery || "";
+    if (input.value !== (s.fileQuery || "")) input.value = s.fileQuery || "";
+    const current = (rev) =>
+      token === epoch && rev === revision && s.root?.id === root;
     const load = async () => {
       const rev = ++revision;
       s.fileQuery = input.value;
-      const result = await call("files", { root, query: input.value });
-      if (token === epoch && rev === revision && s.root?.id === root)
-        $("#file-results").innerHTML =
-          (fileRows(result.items, "file") ||
+      try {
+        const result = await call("files", { root, query: input.value });
+        if (!current(rev)) return;
+        const selected =
+          s.screen === "file" && s.file?.kind === "file"
+            ? s.file.path
+            : undefined;
+        results.innerHTML =
+          (fileRows(result.items, "file", false, selected) ||
             empty("Search", "No matching files")) +
           (result.truncated
             ? '<div class="hint">Type to narrow the results.</div>'
             : "");
+      } catch (error) {
+        if (current(rev)) results.textContent = String(error);
+      }
     };
-    input.oninput = () =>
-      load().catch((e) => {
-        if (token === epoch) $("#file-results").textContent = String(e);
-      });
+    input.oninput = load;
     await load();
   } else {
     const [notes, artifacts] = await Promise.all([
