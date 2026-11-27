@@ -369,25 +369,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "conductor-pro-tools"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "cc",
- "jsonc-parser",
- "rmcp",
- "rusqlite",
- "rustix",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2148,10 +2129,10 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "cc",
- "conductor-pro-tools",
  "fs2",
  "glob",
  "libc",
+ "nac-tools",
  "notify",
  "portable-pty",
  "rusqlite",
@@ -2162,6 +2143,25 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "nac-tools"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cc",
+ "jsonc-parser",
+ "rmcp",
+ "rusqlite",
+ "rustix",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
  "uuid",
 ]
 

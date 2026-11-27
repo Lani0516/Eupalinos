@@ -59,7 +59,7 @@ impl Run {
             .envs(environment.iter().map(|(k, v)| (k, v)))
             .env("CONDUCTOR_WORKSPACE_PATH", root)
             .env_remove("CONDUCTOR_PORT")
-            .env_remove("CONDUCTOR_PRO_RUN_ACTION")
+            .env_remove("NAC_RUN_ACTION")
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::from(OwnedFd::from(output.try_clone()?)))

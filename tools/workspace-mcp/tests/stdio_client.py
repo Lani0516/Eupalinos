@@ -8,7 +8,7 @@ import subprocess
 class Client:
     def __init__(self, argv):
         environment = os.environ.copy()
-        for variable in ("CONDUCTOR_PRO_RUN_ACTION", "CONDUCTOR_PORT", "CONDUCTOR_PRO_TOOLS_READ_ONLY"):
+        for variable in ("NAC_RUN_ACTION", "CONDUCTOR_PORT", "NAC_TOOLS_READ_ONLY"):
             environment.pop(variable, None)
         self.proc = subprocess.Popen(
             argv,

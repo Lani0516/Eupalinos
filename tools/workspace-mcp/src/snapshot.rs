@@ -68,7 +68,7 @@ pub async fn web(root: &File, port: u16, options: Preview) -> Result<CallToolRes
     cmd.args(["--workspace-tools", "--preview-worker", url.as_str()])
         .arg(&png)
         .args([width.to_string(), height.to_string(), delay.to_string()])
-        .env_remove("CONDUCTOR_PRO_RUN_ACTION");
+        .env_remove("NAC_RUN_ACTION");
     capture(cmd, root, &png).await
 }
 

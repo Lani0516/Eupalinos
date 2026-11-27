@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 struct Runtime {
     dir: PathBuf,
+    workspaces: PathBuf,
     jobs: Arc<agent::Jobs>,
     terms: Arc<terminal::Terminals>,
     sockets: remote::Sockets,
@@ -34,6 +35,7 @@ async fn dispatch(
     data: Value,
 ) -> Result<Value> {
     let dir = state.dir.clone();
+    let workspaces = state.workspaces.clone();
     let sockets = state.sockets.path().to_owned();
     let watcher = state.watcher.clone();
     let jobs = state.jobs.clone();
@@ -59,7 +61,7 @@ async fn dispatch(
             .ok_or("Missing window")?
             .eval(include_str!("../../tests/desktop.qa.js"))
             .map_err(err)?;
-        if std::env::var_os("CONDUCTOR_PRO_TIMING").is_some() {
+        if std::env::var_os("NAC_TIMING").is_some() {
             eprintln!("workspace-ready-ms={}", state.started.elapsed().as_millis());
         }
         return Ok(Value::Null);
@@ -114,10 +116,10 @@ async fn dispatch(
                 remote::picker(&mut db, &sockets, &app, &terms, s, &data)
             }
             s if s.starts_with("remote_") => remote::dispatch(&mut db, &sockets, s, &data),
-            "repo_add" | "branches" | "root_add" | "status" | "files" | "file" | "save_file"
+            "repo_add" | "root_add" | "branches" | "status" | "files" | "file" | "save_file"
             | "diff" | "commit" | "commit_files" | "commits" | "stage" | "unstage"
             | "checkpoints" | "checkpoint_diff" | "checkpoint_recover" | "reveal" => {
-                git::dispatch(&mut db, &dir, &op, &data)
+                git::dispatch(&mut db, &workspaces, &op, &data)
             }
             _ => db::dispatch(&db, &op, &data),
         }
@@ -139,16 +141,18 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             #[cfg(feature = "desktop-qa")]
-            if app.config().identifier != "dev.conductorpro.qa"
-                || std::env::var_os("CONDUCTOR_PRO_DATA_DIR").is_none()
+            if app.config().identifier != "dev.nac.qa" || std::env::var_os("NAC_DATA_DIR").is_none()
             {
                 return Err(
                     "QA requires a separate identifier and a disposable data directory".into(),
                 );
             }
-            let dir = std::env::var_os("CONDUCTOR_PRO_DATA_DIR")
-                .map(PathBuf::from)
-                .unwrap_or(app.path().app_data_dir()?);
+            let custom_dir = std::env::var_os("NAC_DATA_DIR").map(PathBuf::from);
+            let dir = custom_dir.clone().unwrap_or(app.path().app_data_dir()?);
+            let workspaces = match &custom_dir {
+                Some(path) => path.join("workspaces"),
+                None => app.path().home_dir()?.join("NAC/workspaces"),
+            };
             std::fs::create_dir_all(&dir)?;
             let lock = std::fs::OpenOptions::new()
                 .create(true)
@@ -158,9 +162,13 @@ fn main() {
                 .open(dir.join("app.lock"))?;
             lock.try_lock_exclusive()
                 .map_err(|_| "NAC is already open with this data directory")?;
+            if custom_dir.is_none() {
+                db::import_legacy(&dir)?;
+            }
             db::init(&dir)?;
             app.manage(Runtime {
                 dir,
+                workspaces,
                 jobs: Arc::default(),
                 terms: Arc::default(),
                 sockets: remote::Sockets::new()?,

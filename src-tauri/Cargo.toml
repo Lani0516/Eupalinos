@@ -10,12 +10,12 @@ cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-conductor-pro-tools = { path = "../tools/workspace-mcp" }
+nac-tools = { path = "../tools/workspace-mcp" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = "0.37"
+rusqlite = { version = "0.37", features = ["backup"] }
 portable-pty = "0.9"
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"

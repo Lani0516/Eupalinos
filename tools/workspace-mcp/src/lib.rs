@@ -154,10 +154,10 @@ impl ServerHandler for Workspace {}
 impl Workspace {
     fn from_args(args: impl Iterator<Item = OsString>) -> ServerResult<Self> {
         let mut path = env::var_os("CONDUCTOR_WORKSPACE_PATH").map(PathBuf::from);
-        let mut action = env::var("CONDUCTOR_PRO_RUN_ACTION").ok();
+        let mut action = env::var("NAC_RUN_ACTION").ok();
         let mut desktop = None;
         let mut port = env::var("CONDUCTOR_PORT").ok();
-        let mut read_only = env::var_os("CONDUCTOR_PRO_TOOLS_READ_ONLY").is_some_and(|v| v == "1");
+        let mut read_only = env::var_os("NAC_TOOLS_READ_ONLY").is_some_and(|v| v == "1");
         let mut args = args;
         while let Some(flag) = args.next() {
             match flag.to_str() {
@@ -258,7 +258,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ServerResult<()> {
         return snapshot::worker(&args.collect::<Vec<_>>());
     }
     if args.peek().is_some_and(|a| a == "--help") {
-        println!("conductor-pro-tools --workspace PATH [--port PORT] [--run-action COMMAND] [--read-only]\nSpeaks MCP on stdin/stdout. Configure a foreground Run action to enable test execution.");
+        println!("nac-tools --workspace PATH [--port PORT] [--run-action COMMAND] [--read-only]\nSpeaks MCP on stdin/stdout. Configure a foreground Run action to enable test execution.");
         return Ok(());
     }
     serve(Workspace::from_args(args)?)

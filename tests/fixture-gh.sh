@@ -1,7 +1,7 @@
 #!/bin/sh
 # This executable only serves the temporary QA profile.
 set -eu
-dir=${CONDUCTOR_PRO_DATA_DIR:?}
+dir=${NAC_DATA_DIR:?}
 case "$*" in
   *"auth status"*) test -e "$dir/gh-connected";;
   *"users/other-owner"*) printf '%s\n' '{"login":"other-owner","name":"Other Owner","avatar_url":"https://avatars.githubusercontent.com/u/202"}';;

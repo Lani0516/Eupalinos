@@ -966,9 +966,7 @@
     );
     const capture = Array.from(
       document.querySelectorAll("#view .tool details"),
-    ).find((row) =>
-      row.textContent.includes("conductor_pro.capture_web_preview"),
-    );
+    ).find((row) => row.textContent.includes("nac.capture_web_preview"));
     assert(!!capture, "Chat records the actual bundled MCP tool name");
     capture.open = true;
     el("#view").scrollTop = el("#view").scrollHeight;

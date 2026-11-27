@@ -650,6 +650,7 @@ kbd,
   padding: 0 8px;
 }
 #inspect-tabs > .icon-button {
+  margin-left: auto;
   align-self: center;
 }
 .pane-tab small {

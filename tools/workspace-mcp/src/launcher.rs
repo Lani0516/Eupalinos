@@ -40,16 +40,14 @@ fn start(provider: &str) -> ServerResult<()> {
         env::var_os("CONDUCTOR_WORKSPACE_PATH"),
         env::var_os("CONDUCTOR_WORKSPACE_ID"),
     ) {
-        let server = launcher.with_file_name("conductor-pro-tools");
+        let server = launcher.with_file_name("nac-tools");
         if !server.is_file() {
-            return Err(
-                "Keep conductor-pro-tools in the same directory as the agent launcher".into(),
-            );
+            return Err("Keep nac-tools in the same directory as the agent launcher".into());
         }
-        let data_dir = match env::var_os("CONDUCTOR_PRO_DATA_DIR") {
+        let data_dir = match env::var_os("NAC_DATA_DIR") {
             Some(dir) => PathBuf::from(dir),
             None => PathBuf::from(env::var_os("HOME").ok_or("No application data directory")?)
-                .join("Library/Application Support/dev.conductorpro.desktop"),
+                .join("Library/Application Support/dev.nac.desktop"),
         };
         let mut server_args = vec![
             OsString::from("--workspace"),
@@ -149,7 +147,7 @@ fn register(
             // Each quoted JSON string is also a TOML basic string. Pass the whole override
             // as a single argv value so spaces and quotes in worktree names survive.
             let entry = format!(
-                "mcp_servers.conductor_pro={{command={},args={},env_vars={}}}",
+                "mcp_servers.nac={{command={},args={},env_vars={}}}",
                 serde_json::to_string(server)?,
                 serde_json::to_string(args)?,
                 serde_json::to_string(&context.keys().collect::<Vec<_>>())?
@@ -158,7 +156,7 @@ fn register(
             cmd.arg("-c").arg(entry);
         }
         "claude" => {
-            let config = json!({"mcpServers":{"conductor_pro":{"type":"stdio","command":server,"args":args,"env":context}}});
+            let config = json!({"mcpServers":{"nac":{"type":"stdio","command":server,"args":args,"env":context}}});
             cmd.arg("--mcp-config").arg(config.to_string());
         }
         "opencode" => {
@@ -197,7 +195,7 @@ fn register(
                 .chain(args.iter().map(String::as_str))
                 .collect();
             servers.insert(
-                "conductor_pro".into(),
+                "nac".into(),
                 json!({"type":"local","command":command,"enabled":true,"environment":context}),
             );
             cmd.env("OPENCODE_CONFIG_CONTENT", config.to_string());

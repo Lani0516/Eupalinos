@@ -111,7 +111,7 @@ fn default_base(dir: &Path) -> Result<String> {
     .map_err(|_| "This repository needs an initial commit".to_string())?;
     Ok(candidate.into())
 }
-fn add_root(db: &mut Connection, data: &Path, v: &Value) -> Result<Value> {
+fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> {
     let repo = arg(v, "repo")?;
     let (dir, repo_name): (String, String) = db
         .query_row("SELECT path,name FROM repos WHERE id=?", [repo], |r| {
@@ -158,7 +158,7 @@ fn add_root(db: &mut Connection, data: &Path, v: &Value) -> Result<Value> {
         )
         .map_err(err)?;
     }
-    let folder = data.join("worktrees").join(&space);
+    let folder = workspaces.join(&space);
     let path = folder.join(format!("{}-{}", repo_name, &key[..6]));
     let target = path.to_str().ok_or("Invalid workspace path")?;
     tx.execute(
@@ -257,7 +257,7 @@ pub fn checkpoint(db: &Connection, key: &str, chat: &str, dir: &Path) -> Result<
     let tree = snap(&["write-tree"])?;
     let head = git(dir, &["rev-parse", "HEAD"])?;
     let cp = id();
-    let refname = format!("refs/conductor-pro/checkpoints/{cp}");
+    let refname = format!("refs/nac/checkpoints/{cp}");
     git(dir, &["update-ref", &refname, tree.trim()])?;
     db.execute(
         "INSERT INTO checkpoints(id,root,chat,tree,head) VALUES(?,?,?,?,?)",
@@ -266,7 +266,7 @@ pub fn checkpoint(db: &Connection, key: &str, chat: &str, dir: &Path) -> Result<
     .map_err(err)?;
     Ok(cp)
 }
-pub fn dispatch(db: &mut Connection, data: &Path, op: &str, v: &Value) -> Result<Value> {
+pub fn dispatch(db: &mut Connection, workspaces: &Path, op: &str, v: &Value) -> Result<Value> {
     if op == "repo_add" {
         let input = Path::new(arg(v, "path")?).canonicalize().map_err(err)?;
         let path = git(&input, &["rev-parse", "--show-toplevel"])?;
@@ -289,7 +289,7 @@ pub fn dispatch(db: &mut Connection, data: &Path, op: &str, v: &Value) -> Result
         return Ok(json!({"id":repo,"base":base}));
     }
     if op == "root_add" {
-        return add_root(db, data, v);
+        return add_root(db, workspaces, v);
     }
     if op == "branches" {
         let p: String = db
@@ -478,7 +478,7 @@ pub fn dispatch(db: &mut Connection, data: &Path, op: &str, v: &Value) -> Result
                 Ok(json!({"text":String::from_utf8_lossy(&b),"truncated":cut}))
             } else {
                 // Recover a copy so parallel chats and the current index are not overwritten.
-                let target = data.join("recovered").join(id());
+                let target = workspaces.join("recovered").join(id());
                 fs::create_dir_all(target.parent().unwrap()).map_err(err)?;
                 let dest = target.to_str().ok_or("Invalid recovery path")?;
                 git(&dir, &["worktree", "add", "--detach", dest, &head])?;
@@ -549,19 +549,20 @@ mod tests {
         let data = tmp.path().join("data");
         db::init(&data).unwrap();
         let mut db = db::open(&data).unwrap();
+        let workspaces = tmp.path().join("NAC/workspaces");
         let repo = tmp.path().join("A repo");
         repository(&repo);
-        let registered = dispatch(&mut db, &data, "repo_add", &json!({"path":repo})).unwrap();
+        let registered = dispatch(&mut db, &workspaces, "repo_add", &json!({"path":repo})).unwrap();
         let w = dispatch(
             &mut db,
-            &data,
+            &workspaces,
             "root_add",
             &json!({"repo":registered["id"],"name":"Sample","branch":"test/sample"}),
         )
         .unwrap();
         let key = w["root"].as_str().unwrap();
         let dir = root(&db, key).unwrap();
-        assert_ne!(dir, repo);
+        assert!(dir.starts_with(workspaces.join(w["space"].as_str().unwrap())));
         let chat = w["chat"].as_str().unwrap();
         fs::write(dir.join("hello.txt"), "staged\n").unwrap();
         git(&dir, &["add", "hello.txt"]).unwrap();
@@ -572,7 +573,7 @@ mod tests {
         assert_eq!(git(&dir, &["diff", "--cached"]).unwrap(), index_before);
         let result = dispatch(
             &mut db,
-            &data,
+            &workspaces,
             "save_file",
             &json!({"root":key,"path":"hello.txt","original":"stale","text":"other"}),
         );
@@ -583,7 +584,7 @@ mod tests {
         );
         dispatch(
             &mut db,
-            &data,
+            &workspaces,
             "save_file",
             &json!({"root":key,"path":"hello.txt","original":"working\n","text":"edited\n"}),
         )
@@ -594,12 +595,13 @@ mod tests {
         );
         let copy = dispatch(
             &mut db,
-            &data,
+            &workspaces,
             "checkpoint_recover",
             &json!({"root":key,"id":cp}),
         )
         .unwrap();
         let recovered = Path::new(copy.as_str().unwrap());
+        assert!(recovered.starts_with(workspaces.join("recovered")));
         assert_eq!(
             fs::read_to_string(recovered.join("hello.txt")).unwrap(),
             "working\n"
@@ -613,10 +615,10 @@ mod tests {
         assert!(read_file(&dir, "../hello.txt").is_err());
         let repo2 = tmp.path().join("second");
         repository(&repo2);
-        let second = dispatch(&mut db, &data, "repo_add", &json!({"path":repo2})).unwrap();
+        let second = dispatch(&mut db, &workspaces, "repo_add", &json!({"path":repo2})).unwrap();
         dispatch(
             &mut db,
-            &data,
+            &workspaces,
             "root_add",
             &json!({"repo":second["id"],"space":w["space"],"branch":"test/sample"}),
         )
@@ -626,7 +628,7 @@ mod tests {
         assert_eq!(state["roots"].as_array().unwrap().len(), 2);
         let failed = dispatch(
             &mut db,
-            &data,
+            &workspaces,
             "root_add",
             &json!({"repo":registered["id"],"name":"Duplicate branch","branch":"test/sample"}),
         );

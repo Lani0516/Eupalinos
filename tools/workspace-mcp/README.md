@@ -4,7 +4,7 @@
 
 ## 在 NAC 聊天使用
 
-桌面版在本機 Codex、Claude Code 和 OpenCode 聊天預設註冊 `conductor_pro`。同一個簽章過的 app 執行檔提供 MCP stdio 入口，使用者可沿用已安裝的 CLI 和權限設定。
+桌面版在本機 Codex、Claude Code 和 OpenCode 聊天預設註冊 `nac`。同一個簽章過的 app 執行檔提供 MCP stdio 入口，使用者可沿用已安裝的 CLI 和權限設定。
 
 1. 在 **Settings → Repositories → 儲存庫名稱 → Actions → Run action** 設定測試命令。以 Vite 為例，可填 `npm run dev -- --host 127.0.0.1 --port "$CONDUCTOR_PORT" --strictPort`。測試 macOS app 時，在前景執行 bundle 裡的程式，例如 `exec './build/Test App.app/Contents/MacOS/Test App'`。
 2. 在工作區的 **Code** 聊天送出「啟動 Run action，等首頁載入後截圖給我，再停止程式。」
@@ -14,18 +14,18 @@
 
 ### 在 Cursor 聊天使用
 
-Cursor 透過專案的 `.cursor/mcp.json` 註冊。將以下項目合併到原有的 `mcpServers`。桌面程式會在每次啟動 Cursor 聊天時提供這四個環境變數，因此續聊和切換 Plan 時可以沿用同一份設定。[Cursor MCP 文件](https://cursor.com/docs/mcp)
+Cursor 透過專案的 `.cursor/mcp.json` 註冊。從舊版升級時，請把原有的 NAC server 設定替換為下方的名稱與環境變數。將以下項目合併到原有的 `mcpServers`。桌面程式會在每次啟動 Cursor 聊天時提供這四個環境變數，因此續聊和切換 Plan 時可以沿用同一份設定。[Cursor MCP 文件](https://cursor.com/docs/mcp)
 
 ```json
 {
   "mcpServers": {
-    "conductor_pro": {
-      "command": "${env:CONDUCTOR_PRO_MCP_EXECUTABLE}",
+    "nac": {
+      "command": "${env:NAC_MCP_EXECUTABLE}",
       "args": [
         "--workspace-tools", "--desktop-chat",
-        "${env:CONDUCTOR_PRO_MCP_DATABASE}",
-        "${env:CONDUCTOR_PRO_MCP_ROOT}",
-        "${env:CONDUCTOR_PRO_MCP_MODE}"
+        "${env:NAC_MCP_DATABASE}",
+        "${env:NAC_MCP_ROOT}",
+        "${env:NAC_MCP_MODE}"
       ]
     }
   }
@@ -47,20 +47,20 @@ Cursor 透過專案的 `.cursor/mcp.json` 註冊。將以下項目合併到原�
 
 ## 獨立使用與其他 MCP client
 
-需要單獨使用工具時，可從專案根目錄執行 `cargo build --release --locked --manifest-path tools/workspace-mcp/Cargo.toml --bins`。執行檔在 `tools/workspace-mcp/target/release/`。可將 `conductor-pro-tools` 註冊為一般 stdio server。以下使用 `mcpServers` 格式，將兩個路徑和 Run action 替換為實際值。
+需要單獨使用工具時，可從專案根目錄執行 `cargo build --release --locked --manifest-path tools/workspace-mcp/Cargo.toml --bins`。執行檔在 `tools/workspace-mcp/target/release/`。可將 `nac-tools` 註冊為一般 stdio server。以下使用 `mcpServers` 格式，將兩個路徑和 Run action 替換為實際值。
 
 ```json
 {
   "mcpServers": {
-    "conductor_pro": {
-      "command": "/absolute/path/to/conductor-pro-tools",
+    "nac": {
+      "command": "/absolute/path/to/nac-tools",
       "args": ["--workspace", "/absolute/path/to/checkout", "--port", "4100", "--run-action", "npm run dev -- --host 127.0.0.1 --port 4100 --strictPort"]
     }
   }
 }
 ```
 
-`--read-only` 會將這個連線限制為唯讀工具。參數可由 `conductor-pro-tools --help` 查詢。Client 透過 `tools/list` 和 `tools/call` 探索和執行工具。截圖回應的 `content` 同時包含 checkout 相對路徑和 `image/png` 圖片。[MCP 工具規格](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+`--read-only` 會將這個連線限制為唯讀工具。參數可由 `nac-tools --help` 查詢。Client 透過 `tools/list` 和 `tools/call` 探索和執行工具。截圖回應的 `content` 同時包含 checkout 相對路徑和 `image/png` 圖片。[MCP 工具規格](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 
 ## 驗證
 
