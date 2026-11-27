@@ -34,6 +34,23 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
                 .recv_timeout(std::time::Duration::from_secs(2))
                 .map_err(err)?))
         }
+        "qa_traffic_lights" => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            extern "C" {
+                fn qa_traffic_lights(frames: *mut f64) -> bool;
+            }
+            app.run_on_main_thread(move || {
+                let mut frames = [[0.0; 3]; 3];
+                let found = unsafe { qa_traffic_lights(frames.as_mut_ptr().cast()) };
+                let _ = tx.send(found.then_some(frames));
+            })
+            .map_err(err)?;
+            let frames = rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .map_err(err)?
+                .ok_or("No native window buttons")?;
+            Ok(json!(frames))
+        }
         "qa_zoom_key" => {
             let key = arg_key(data)?;
             let (tx, rx) = std::sync::mpsc::channel();

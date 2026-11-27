@@ -11,7 +11,8 @@
   "app": {
     "windows": [{
       "label": "main", "title": "NAC", "width": 1360, "height": 840,
-      "minWidth": 880, "minHeight": 560, "titleBarStyle": "Overlay", "hiddenTitle": true
+      "minWidth": 880, "minHeight": 560, "titleBarStyle": "Overlay", "hiddenTitle": true,
+      "trafficLightPosition": { "x": 14, "y": 24 }
     }],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"

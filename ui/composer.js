@@ -224,11 +224,12 @@ export function drawComposer(s, act, refresh, provider) {
   el.hidden = false;
   const running = s.active.includes(chat),
     clips = files(chat),
-    queued = queueCount(chat);
+    queued = queueCount(chat),
+    model = esc(modelFor(s) || provider);
   el.innerHTML = `${s.settings.usage_strip !== "off" ? `<div class="status-strip" id="chat-status" data-chat="${chat}" data-provider="${esc(provider)}">${strip(chat, provider)}</div>` : ""}<div class="composer-box"><textarea id="prompt" aria-label="${t("Message")}" placeholder="${L("Message " + provider + "…", "傳訊息給 " + provider + "⋯")}"></textarea>
- <div class="chips">${clips.map((c) => `<span class="chip">${c.thumb ? `<img alt="" src="${esc(c.thumb)}">` : icon("File", 13)}${esc(c.name)}${button("remove-clip", "X", L("Remove attachment", "移除附件"), `data-path="${esc(c.path)}"`)}</span>`).join("")}</div>
+ <div class="chips">${clips.map((c) => `<span class="chip">${c.thumb ? `<img alt="" src="${esc(c.thumb)}">` : icon("File", 13)}<span class="chip-name" title="${esc(c.name)}">${esc(c.name)}</span>${button("remove-clip", "X", L("Remove attachment", "移除附件"), `data-path="${esc(c.path)}"`)}</span>`).join("")}</div>
  ${queued ? `<div class="queue-status">${L(queued + " queued", queued + " 則待送訊息")} ${!running ? '<button data-action="resume-queue">' + L("Resume", "繼續傳送") + "</button>" : ""} · <button data-action="clear-queue">${t("Cancel")}</button></div>` : ""}
- <div class="compose-foot"><button class="text-button" data-action="agent-options">${icon("Bot", 15)}${esc(modelFor(s) || provider)}${icon("ChevronDown", 12)}</button><button class="text-button" data-action="plan">${icon("BookOpen", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span>${running ? button("stop", "Square", t("Stop")) : ""}${button("attach-menu", "Plus", t("Add attachment"))}<button class="send" data-action="send" aria-label="${t("Send message")}" title="${running ? L("Send follow-up", "傳送後續訊息") : t("Send")}">${icon(running ? "ListEnd" : "ArrowUp", 18)}</button></div></div>`;
+ <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" title="${model}">${icon("Bot", 15)}<span class="model-name">${model}</span>${icon("ChevronDown", 12)}</button><button class="text-button" data-action="plan">${icon("BookOpen", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span>${running ? button("stop", "Square", t("Stop")) : ""}${button("attach-menu", "Plus", t("Add attachment"))}<button class="send" data-action="send" aria-label="${t("Send message")}" title="${running ? L("Send follow-up", "傳送後續訊息") : t("Send")}">${icon(running ? "ListEnd" : "ArrowUp", 18)}</button></div></div>`;
   const p = $("#prompt");
   p.value = localStorage.getItem("draft." + chat) || "";
   const box = el.querySelector(".composer-box");

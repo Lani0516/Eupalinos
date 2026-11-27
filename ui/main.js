@@ -52,6 +52,7 @@ const state = {
   whichTerm: {},
   panel: "changes",
   screen: "home",
+  terminalReturnScreen: null,
   file: null,
   changes: null,
   archive: false,
@@ -211,8 +212,17 @@ function homePage() {
 }
 function tabs() {
   const chats = S.chats.filter((c) => c.root === S.root?.id);
-  $("#tabs").innerHTML =
-    `${$("#layout").classList.contains("hide-left") ? button("left", "PanelLeft", "Show sidebar") : ""}<button class="tab-context" data-action="${S.space ? "workspace-menu" : "home"}">${S.space ? logo(true) : icon("House", 14)}<span>${esc(S.space?.name || t(S.archive ? "Archive" : "Home"))}</span></button>${S.chat ? `<div class="tab-strip">${chats.map((c) => `<button class="tab ${c.id === S.chat?.id && S.screen === "chat" ? "on" : ""}" data-action="switch-chat" data-id="${c.id}" title="${esc(c.name)}">${esc(c.name === "New chat" ? t("New chat") : c.name)}</button>`).join("")}</div>${button("newchat", "Plus", "New chat")}` : ""}<span class="spacer" data-tauri-drag-region></span>${S.root ? (S.root.kind === "ssh" ? "" : button("checkpoints", "History", "Workspace history")) + button("workspace-menu", "Ellipsis", "Workspace options") : ""}${button("right", "PanelRight", "Toggle inspector")}`;
+  const toolbar = $("#tabs"),
+    previous = toolbar.querySelector(".tab-strip"),
+    scroll = previous?.scrollLeft || 0,
+    previousChat = previous?.querySelector(".on")?.dataset.id;
+  toolbar.innerHTML = `${$("#layout").classList.contains("hide-left") ? button("left", "PanelLeft", "Show sidebar") : ""}<button class="tab-context" data-action="${S.space ? "workspace-menu" : "home"}">${S.space ? logo(true) : icon("House", 14)}<span>${esc(S.space?.name || t(S.archive ? "Archive" : "Home"))}</span></button>${S.chat ? `<div class="tab-strip">${chats.map((c) => `<button class="tab ${c.id === S.chat?.id && S.screen === "chat" ? "on" : ""}" data-action="switch-chat" data-id="${c.id}" title="${esc(c.name)}">${esc(c.name === "New chat" ? t("New chat") : c.name)}</button>`).join("")}</div>${button("newchat", "Plus", "New chat")}` : ""}<span class="spacer" data-tauri-drag-region></span>${S.root ? (S.root.kind === "ssh" ? "" : button("checkpoints", "History", "Workspace history")) + button("workspace-menu", "Ellipsis", "Workspace options") : ""}${button("right", "PanelRight", "Toggle inspector")}`;
+  const strip = toolbar.querySelector(".tab-strip");
+  if (!strip) return;
+  strip.scrollLeft = scroll;
+  const selected = strip.querySelector(".on");
+  if (selected && selected.dataset.id !== previousChat)
+    selected.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 function composer() {
   const old = $("#prompt"),
@@ -293,19 +303,19 @@ async function refreshGit() {
 }
 let lastView;
 async function render() {
-  const t = ++renderToken;
+  const token = ++renderToken;
   sidebar();
   tabs();
   composer();
   if (S.screen === "home" || !S.root) homePage();
   else if (S.screen === "remote") remoteHome(S);
-  else if (S.screen === "chat") await chatView(t);
+  else if (S.screen === "chat") await chatView(token);
   else if (S.screen === "file")
-    await fileView(S, S.file, () => t === renderToken);
+    await fileView(S, S.file, () => token === renderToken);
   else if (S.screen === "terminal")
     $("#view").innerHTML =
-      `<div class="wide-term"><div class="fhead">${button("chat", "ArrowLeft", "Return to chat")}Terminal</div><div class="term-mount" id="wide-mount"></div></div>`;
-  if (t !== renderToken) return;
+      `<div class="wide-term"><div class="fhead">${button("wide", "ArrowLeft", "Collapse terminal")}${t("Terminal")}</div><div class="term-mount" id="wide-mount"></div></div>`;
+  if (token !== renderToken) return;
   // A transcript or file can repaint many times while the same view is open.
   const view =
     S.screen === "file"
@@ -316,6 +326,16 @@ async function render() {
     animatePaneIn($("#view"));
   }
   await Promise.all([inspector(S), dock()]);
+}
+function expandTerminal() {
+  if (S.screen !== "terminal") S.terminalReturnScreen = S.screen;
+  S.screen = "terminal";
+  return render();
+}
+function collapseTerminal() {
+  S.screen = S.terminalReturnScreen;
+  S.terminalReturnScreen = null;
+  return render();
 }
 async function terminalModule() {
   if (!termImport) {
@@ -568,6 +588,11 @@ function changeZoom(percent) {
     .then(async () => {
       await call("zoom", { percent: n });
       S.settings.zoom = String(n);
+      // Native window buttons stay the same size when the webview zooms.
+      document.documentElement.style.setProperty(
+        "--window-control-gutter",
+        `${8200 / n}px`,
+      );
       if (zoomIntent === n) zoomIntent = null;
     });
   return zoomWrite;
@@ -652,10 +677,12 @@ function searchForm() {
     "Search",
     `<input id="query" type="search" placeholder="${L("Find a workspace or command…", "搜尋工作區或指令⋯")}" aria-label="${t("Search")}" autofocus><div id="results"></div>`,
   );
+  const input = d.querySelector("#query"),
+    results = d.querySelector("#results");
   const fill = () => {
-    const q = $("#query").value.toLowerCase().trim();
+    const q = input.value.trim().toLocaleLowerCase();
     const items = S.spaces
-      .filter((w) => w.name.toLowerCase().includes(q))
+      .filter((w) => w.name.toLocaleLowerCase().includes(q))
       .map((w) =>
         row(
           "space",
@@ -671,14 +698,39 @@ function searchForm() {
       ["preferences", "Settings2", "Settings"],
       ["archive", "Archive", "Archived workspaces"],
     ])
-      if (title.toLowerCase().includes(q)) items.push(row(act, glyph, title));
-    $("#results").innerHTML =
+      if (
+        [title, t(title)].some((label) => label.toLocaleLowerCase().includes(q))
+      )
+        items.push(row(act, glyph, title));
+    results.innerHTML =
       items.join("") || `<p class="hint">${t("No matches.")}</p>`;
   };
-  d.querySelector("input").oninput = fill;
-  d.querySelector("form").onsubmit = (e) => {
+  input.oninput = fill;
+  const form = d.querySelector("form");
+  form.onsubmit = (e) => {
     e.preventDefault();
-    $("#results button")?.click();
+    results.querySelector("button")?.click();
+  };
+  form.onkeydown = (e) => {
+    if (
+      e.isComposing ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.shiftKey ||
+      !["ArrowDown", "ArrowUp"].includes(e.key)
+    )
+      return;
+    const rows = [...results.querySelectorAll("button")],
+      index = rows.indexOf(e.target);
+    if (!rows.length || (e.target !== input && index < 0)) return;
+    e.preventDefault();
+    if (e.target === input) {
+      rows[e.key === "ArrowDown" ? 0 : rows.length - 1].focus();
+      return;
+    }
+    const next = index + (e.key === "ArrowDown" ? 1 : -1);
+    (rows[next] || input).focus();
   };
   fill();
 }
@@ -899,8 +951,7 @@ async function act(a, el) {
       d.close();
       return connectRemote();
     case "remote-expand":
-      S.screen = "terminal";
-      await render();
+      await expandTerminal();
       if (!S.whichTerm[S.root.id]) await connectRemote();
       return;
     case "remote-dir": {
@@ -1278,22 +1329,13 @@ async function act(a, el) {
     }
     case "dock-run":
       delete S.whichTerm[S.root?.id];
-      if (S.screen === "terminal") {
-        S.screen = "chat";
-        return render();
-      }
+      if (S.screen === "terminal") return collapseTerminal();
       return dock();
     case "term-tab":
       S.whichTerm[S.root.id] = id;
       return dock();
     case "wide":
-      S.screen =
-        S.screen === "terminal"
-          ? S.root?.kind === "ssh"
-            ? "remote"
-            : "chat"
-          : "terminal";
-      return render();
+      return S.screen === "terminal" ? collapseTerminal() : expandTerminal();
     case "term-close": {
       const current = S.whichTerm[S.root.id];
       return modal(
@@ -1308,8 +1350,7 @@ async function act(a, el) {
             S.connected = false;
             S.connectMessage = "SSH terminal closed. Reconnect to browse.";
           }
-          if (S.screen === "terminal")
-            S.screen = S.root?.kind === "ssh" ? "remote" : "chat";
+          if (S.screen === "terminal") return collapseTerminal();
           await render();
         },
         "Close terminal",

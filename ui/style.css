@@ -18,6 +18,7 @@
   --left: 230px;
   --right: 308px;
   --dock: 38%;
+  --window-control-gutter: 82px;
   font:
     13px/1.45 -apple-system,
     BlinkMacSystemFont,
@@ -125,7 +126,7 @@ svg {
   visibility: hidden;
 }
 .hide-left #tabs {
-  padding-left: 82px;
+  padding-left: var(--window-control-gutter);
 }
 .divider {
   position: relative;
@@ -161,7 +162,7 @@ svg {
   gap: 6px;
 }
 #chrome {
-  padding: 0 10px 0 82px;
+  padding: 0 10px 0 var(--window-control-gutter);
   justify-content: space-between;
 }
 #chrome > span {
@@ -335,6 +336,9 @@ kbd,
   scrollbar-width: none;
   align-self: stretch;
 }
+.tab-strip .tab {
+  flex: none;
+}
 .tab,
 .pane-tab {
   position: relative;
@@ -366,6 +370,7 @@ kbd,
   gap: 7px;
   font-size: 12px;
   font-weight: 550;
+  min-width: 0;
   max-width: 185px;
   overflow: hidden;
   white-space: nowrap;

@@ -40,3 +40,20 @@ double qa_page_zoom(void) {
     }
     return -1;
 }
+
+bool qa_traffic_lights(double *frames) {
+    NSWindowButton buttons[] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+    for (NSWindow *window in NSApp.windows) {
+        if (!findWebView(window.contentView)) continue;
+        for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+            NSButton *button = [window standardWindowButton:buttons[i]];
+            if (!button) return false;
+            NSRect rect = [button convertRect:button.bounds toView:nil];
+            frames[i * 3] = NSMinX(rect);
+            frames[i * 3 + 1] = NSHeight(window.frame) - NSMaxY(rect);
+            frames[i * 3 + 2] = NSMaxX(rect);
+        }
+        return true;
+    }
+    return false;
+}

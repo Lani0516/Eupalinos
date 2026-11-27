@@ -12,7 +12,7 @@ Apple Silicon 版本會在本機的 `release/` 產生 `NAC.app` 與 `NAC-macOS-a
 open "release/NAC.app"
 ```
 
-- **本機專案**：在側欄的 **My workspaces** 列移入游標或以 Tab 聚焦，按右側的 **＋**。於左上角選 **Local**，挑選已加入的儲存庫，或用 **Open a folder…** 開啟至少有一次 commit 的 Git 儲存庫，再選工作區名稱、分支起點及 agent。點選 **My workspaces** 可收合或展開整份清單。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
+- **本機專案**：按側欄 **My workspaces** 右側的 **＋**。於左上角選 **Local**，挑選已加入的儲存庫，或用 **Open a folder…** 開啟至少有一次 commit 的 Git 儲存庫，再選工作區名稱、分支起點及 agent。點選 **My workspaces** 可收合或展開整份清單。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
 - **CLI 聊天**：由 **＋** 建立 Codex、Claude Code、Cursor Agent 或 OpenCode 聊天。使用各 CLI 原有的帳號和模型設定。若 Finder 啟動後尋找不到 CLI，到 **Settings → Agents** 指定可執行檔的絕對路徑。需要操作 CLI 自己的授權對話時，從底部 **＋ → Interactive agent CLI** 進入它的互動界面。
 - **SSH 專案**：在同一個 **＋** 視窗左上角選 **Remote (SSH)**。點選 SSH 設定檔中的主機別名，或輸入 `user@host`。若 OpenSSH 要求確認主機金鑰、輸入密碼或多因子驗證，直接在視窗內的終端完成。連線後從遠端家目錄逐層點選，也可輸入絕對路徑，或用 **New folder…** 在目前位置建立子資料夾。確認位置和專案名稱後按 **Add project**，檔案樹與終端即開在所選目錄。重新開啟專案時會重用有效連線或重新連線。
 - **SSH 設定**：預設讀取 OpenSSH 的設定，可使用既有 `Host`、`Port`、`IdentityFile` 和 `ProxyJump`。需要不同設定檔時，到 **Settings → Environment → OpenSSH configuration** 指定。遠端需可執行 POSIX shell 與基本 Unix 工具；Changes 面板另需 Git 和 repository 根目錄。遠端編輯和 AI CLI 可直接在遠端終端操作。

@@ -47,6 +47,33 @@ const shortcutRows = [
   ["Edit file", "⌘ E"],
 ];
 const attr = esc;
+function rememberFocus(container) {
+  const focused = document.activeElement;
+  const key = container.contains(focused)
+    ? [
+        "id",
+        "data-pref",
+        "data-toggle",
+        "data-value",
+        "data-repotab",
+        "data-page",
+        "data-x",
+      ].find((name) => focused.hasAttribute(name))
+    : null;
+  if (!key) return () => {};
+  const selector = `[${key}="${CSS.escape(focused.getAttribute(key))}"]`;
+  const { selectionStart, selectionEnd, selectionDirection } = focused;
+  return () => {
+    const replacement = container.querySelector(selector);
+    replacement?.focus({ preventScroll: true });
+    if (selectionStart != null && replacement?.selectionStart != null)
+      replacement.setSelectionRange(
+        selectionStart,
+        selectionEnd,
+        selectionDirection,
+      );
+  };
+}
 const command = (id, label, glyph = "", extra = "") =>
   `<button type="button" class="pref-button" data-x="${id}" ${extra}>${glyph ? icon(glyph, 15) : ""}${esc(label)}</button>`;
 function line(title, desc, control, hint = "") {
@@ -658,6 +685,7 @@ export function createSettings(ctx) {
   function paintBody(enter = false) {
     const b = el.querySelector(".pref-main");
     if (!b) return;
+    const restoreFocus = rememberFocus(b);
     if (query) {
       const needle = query.toLocaleLowerCase(),
         ids = [
@@ -688,9 +716,11 @@ export function createSettings(ctx) {
         });
       });
       b.innerHTML = `<h1>${t("Search settings")}</h1>${results.map(({ id, title, section, labels }) => `<button class="pref-result" data-page="${attr(id)}" data-target-tab="${attr(section || "")}"><strong>${esc(title)}</strong><span>${esc(labels.join(" · "))}</span>${icon("ChevronRight")}</button>`).join("") || `<p>${t("No matches.")}</p>`}`;
+      restoreFocus();
       return;
     }
     b.innerHTML = `<h1>${esc(pageTitle(page))}</h1>${content(page)}`;
+    restoreFocus();
     if (enter) animatePaneIn(el.querySelector(".pref-scroll"));
   }
   function paint(enter = false) {
@@ -699,12 +729,14 @@ export function createSettings(ctx) {
       return;
     }
     if (!screen) return;
+    const restoreFocus = rememberFocus(el);
     el.innerHTML = `<div class="pref-shell"><aside class="pref-rail"><header data-tauri-drag-region>${command("back", t("Back"), "ArrowLeft")}</header><div class="pref-machine">${portrait(identity().profile?.avatar, machineName(), "Monitor")}${esc(machineName())}</div><label class="pref-search">${icon("Search", 16)}<input id="settings-search" value="${attr(query)}" placeholder="${t("Search settings")}"><kbd>⌘ F</kbd></label><nav>${nav()}</nav></aside><div class="pref-sheet"><div class="pref-titlebar" data-tauri-drag-region></div><main class="pref-scroll"><div class="pref-main"></div></main></div></div>`;
     paintBody(enter);
     el.querySelector("#settings-search").oninput = (e) => {
       query = e.target.value;
       paintBody();
     };
+    restoreFocus();
   }
   function activate(next) {
     if (!screen) previousFocus = document.activeElement;
@@ -754,6 +786,7 @@ export function createSettings(ctx) {
     return `<div class="theme-options">${items.map(([v, label]) => `<button type="button" data-choice="${key}" data-value="${v}" aria-pressed="${v === selected}" class="theme-sample ${v === selected ? "chosen" : ""}"><span class="sample-panes sample-${v}"><i></i><i></i><i></i></span><span>${esc(label)} ${v === selected ? icon("Check", 14) : ""}</span></button>`).join("")}</div>`;
   }
   function paintGuide(enter = false) {
+    const restoreFocus = rememberFocus(el);
     const titles = [
       L("Make yourself at home", "設定你的工作環境"),
       L("Your workspace, in three panes", "認識工作區的三個面板"),
@@ -794,6 +827,7 @@ export function createSettings(ctx) {
       .join("")}`
           : `<p>${L("Use GitHub CLI to show repository owners, browse issues and review pull requests.", "使用 GitHub CLI 顯示儲存庫擁有者，瀏覽議題和拉取請求。")}</p>${githubControls()}${feedback ? `<p role="status">${esc(feedback)}</p>` : ""}`;
     el.innerHTML = `<div class="guide-chrome" data-tauri-drag-region></div><div class="guide-wrap"><section class="guide-card"><div class="guide-progress" aria-label="${step + 1} / 3">${titles.map((title, i) => `<span class="${i <= step ? "done" : ""}" title="${title}"></span>`).join("")}</div><div class="guide-step" data-step="${step}"><h1 tabindex="-1">${titles[step]}</h1>${body}</div><footer>${step ? command("prev", t("Back"), "ArrowLeft") : command("finish", L("Skip setup", "略過設定"))}<span></span><button class="primary" data-x="${step === 2 ? "finish" : "next"}">${step === 2 ? L("Open workspace", "進入工作區") : L("Continue", "繼續")}${icon("ArrowRight", 15)}</button></footer></section></div>`;
+    restoreFocus();
     if (enter) animatePaneIn(el.querySelector(".guide-step"));
   }
   function guide() {
@@ -949,7 +983,11 @@ export function createSettings(ctx) {
     else if (screen === "settings" && page === "account") paintBody();
     if (screen === "settings") {
       const navEl = el.querySelector(".pref-rail nav");
-      if (navEl) navEl.innerHTML = nav();
+      if (navEl) {
+        const restoreFocus = rememberFocus(navEl);
+        navEl.innerHTML = nav();
+        restoreFocus();
+      }
       const m = el.querySelector(".pref-machine");
       if (m)
         m.innerHTML =
