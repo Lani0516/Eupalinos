@@ -30,6 +30,8 @@ Plan 聊天只提供工作區資訊與執行狀態。原生視窗截圖需要 ma
 
 **⌘−、⌘＋、⌘0** 分別縮小、放大、還原整個視窗。縮放範圍為 70%～160%，重開會沿用上次選擇。預設正文為 15 px，終端使用 13 px。**⌘,** 進入設定，**⌘F** 可在設定頁搜尋控制項。設定變更即時儲存。
 
+**設定 → 外觀 → 畫面轉場** 預設為「跟隨系統」。切換工作區、聊天或檢閱面板，以及開啟對話框時會播放短動畫。開啟 macOS 的「減少動態效果」，或在這裡選「關閉」，就會立即切換。
+
 GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的頭貼，儲存庫列則依各自 github.com origin 的 owner 顯示，涵蓋個人與組織。圖檔在本機快取七天。若缺少 `gh`，已安裝 Homebrew 的 Mac 可從導覽點選 **Install with Homebrew**；程式會在 Terminal 開啟固定的 `brew install gh` 指令。沒有 Homebrew 可前往官方下載頁。**Sign in with gh** 使用 `gh auth login --web`。完成後返回帳號頁，或按 **Refresh** 即可重新偵測。[GitHub CLI 登入](https://cli.github.com/manual/gh_auth_login) · [Homebrew gh](https://formulae.brew.sh/formula/gh)
 
 **Git actions → Issues & PRs** 與檢查面板可列出已開啟的 issue、PR，點選項目後由瀏覽器開啟。SSH 專案繼續透過 OpenSSH 使用遠端目錄與終端。
