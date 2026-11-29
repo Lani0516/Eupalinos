@@ -29,8 +29,7 @@ bundle="$bundles/macos/$app"
 codesign --verify --strict --deep "$bundle"
 mkdir -p release
 if [[ $arch == universal ]]; then
-    lipo -verify_arch arm64 "$bundle/Contents/MacOS/nac"
-    lipo -verify_arch x86_64 "$bundle/Contents/MacOS/nac"
+    bash scripts/check-macos-architectures.sh "$bundle/Contents/MacOS/nac"
     out="release/v$version"
     mkdir -p "$out"
     cp "$bundles/dmg/NAC_${version}_universal.dmg" "$out/NAC-macOS-universal.dmg"
