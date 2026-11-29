@@ -22,6 +22,9 @@ case "$prompt" in
   "NAC workspace naming"*)
     test -z "$(git branch --show-current)"
     case "$prompt" in *'"branch_prefixes":["topic/","fix/"]'*) ;; *) exit 3;; esac
+    case "$prompt" in
+      *'Brief fixture turn'*) case "$*" in *'model_reasoning_effort="max"'*'service_tier="fast"'*'--model fixture-standard'*) ;; *) exit 5;; esac;;
+    esac
     echo '{"type":"thread.started","thread_id":"33333333-3333-4333-8333-333333333333"}'
     sleep 1
     echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\"title\":\"工作區鍵盤導覽\",\"branch\":\"topic/keyboard-navigation\"}"}}'
@@ -33,9 +36,10 @@ case "$prompt" in
 esac
 if [ "$prompt" = "Brief fixture turn" ]; then
     if [ "$(git branch --show-current)" = "topic/keyboard-navigation-2" ]; then
-        test "$session" = "33333333-3333-4333-8333-333333333333"
+        case "$*" in *'model_reasoning_effort="max"'*'service_tier="fast"'*"resume --json --model fixture-standard 33333333-3333-4333-8333-333333333333 -"*) ;; *) exit 4;; esac
     fi
     sleep 1
+    echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":700},"model_context_window":2000},"rate_limits":{"primary":{"used_percent":12}}}}'
     printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Brief turn finished."}}'
     exit 0
 fi
@@ -58,7 +62,19 @@ case "$*" in
     echo '{"type":"item.completed","item":{"type":"file_change","id":"edit","changes":[{"kind":"update","path":"src/navigation.ts"}]}}'
     echo '{"type":"item.started","item":{"type":"command_execution","id":"diff","command":"/bin/bash -lc \"git diff -- src/navigation.ts\"","status":"in_progress"}}'
     git diff -- src/navigation.ts >/dev/null
-    sleep 2.5
+    if [ "$prompt" = "Apply the change and summarize it." ]; then
+      waits=0
+      until [ -f "$NAC_DATA_DIR/release-activity" ]; do
+        if [ "$waits" -ge 600 ]; then
+          printf '%s\n' "Timed out waiting for the desktop activity check" >&2
+          exit 6
+        fi
+        sleep .1
+        waits=$((waits + 1))
+      done
+    else
+      sleep 2.5
+    fi
     echo '{"type":"item.completed","item":{"type":"command_execution","id":"diff","command":"/bin/bash -lc \"git diff -- src/navigation.ts\"","exit_code":0}}'
     printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Updated `src/navigation.ts` to retain the selected workspace.\n\n- The sidebar now reopens the active workspace.\n- The change is available in the Changes panel."}}'
     ;;

@@ -22,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 struct Runtime {
     dir: PathBuf,
     workspaces: PathBuf,
+    default_projects: PathBuf,
     jobs: Arc<agent::Jobs>,
     terms: Arc<terminal::Terminals>,
     sockets: remote::Sockets,
@@ -69,7 +70,8 @@ async fn dispatch(
     data: Value,
 ) -> Result<Value> {
     let dir = state.dir.clone();
-    let workspaces = state.workspaces.clone();
+    let legacy_workspaces = state.workspaces.clone();
+    let default_projects = state.default_projects.clone();
     let sockets = state.sockets.path().to_owned();
     let watcher = state.watcher.clone();
     let jobs = state.jobs.clone();
@@ -119,15 +121,17 @@ async fn dispatch(
             stop_for_archive(&db,&jobs,&terms,arg(&data,"space")?)?;
         }
         let _workspace_guard = git::archive::guard(&db,&dir,&op,&data)?;
+        let workspaces=git::storage::projects(&db,&default_projects);
         match op.as_str() {
             "model_catalog" => Ok(json!(models::catalog(&db, &dir, arg(&data, "provider")?, data["root"].as_str())?)),
+            "project_clone" | "project_quick" => github::import::create(&mut db,&dir,&workspaces,&data,op=="project_quick"),
             "workspace_signals"=>git::close::signals(&db,&data),
             "workspace_close_preview"=>git::close::preview(&db,arg(&data,"space")?),
             "space_edit" if data["field"]=="archived" => {
                 let live=terms.live("term_list",&json!({}))?;
                 let roots=live.as_array().into_iter().flatten().filter(|t|t["exit"].is_null()).filter_map(|t|t["root"].as_str().map(str::to_owned)).collect::<Vec<_>>();
                 let discard=data["value"]==true && git::close::confirmed(&db,&data)?;
-                git::archive::set_archived(&mut db,&workspaces,arg(&data,"space")?,data["value"]==true,&jobs.active(),&roots,discard)
+                git::archive::set_archived(&mut db,&legacy_workspaces,arg(&data,"space")?,data["value"]==true,&jobs.active(),&roots,discard)
             }
             s if s.starts_with("github_") => github::dispatch(&db, &dir, s, &data),
             "menu_language" => {
@@ -176,7 +180,7 @@ async fn dispatch(
                 remote::picker(&mut db, &sockets, &app, &terms, s, &data)
             }
             s if s.starts_with("remote_") => remote::dispatch(&mut db, &sockets, s, &data),
-            "repo_add" | "root_add" | "branches" | "status" | "files" | "file" | "save_file"
+            "repo_add" | "root_add" | "branches" | "status" | "list_directory" | "files" | "file" | "save_file"
             | "diff" | "commit" | "commit_files" | "commits" | "stage" | "unstage"
             | "checkpoints" | "checkpoint_diff" | "checkpoint_recover" | "reveal" => {
                 git::dispatch(&mut db, &workspaces, &op, &data)
@@ -213,6 +217,10 @@ fn main() {
             }
             let custom_dir = std::env::var_os("NAC_DATA_DIR").map(PathBuf::from);
             let dir = custom_dir.clone().unwrap_or(app.path().app_data_dir()?);
+            let default_projects = custom_dir
+                .clone()
+                .unwrap_or(app.path().home_dir()?.join("Eupalinos"))
+                .join("projects");
             let workspaces = match &custom_dir {
                 Some(path) => path.join("workspaces"),
                 None => app.path().home_dir()?.join("NAC/workspaces"),
@@ -235,6 +243,7 @@ fn main() {
             app.manage(Runtime {
                 dir,
                 workspaces,
+                default_projects,
                 jobs: Arc::default(),
                 terms: Arc::default(),
                 sockets: remote::Sockets::new()?,

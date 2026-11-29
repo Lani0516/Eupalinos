@@ -1,4 +1,5 @@
 //! GitHub integration. Publishing is restricted to the explicitly reviewed PR workflow.
+pub(crate) mod import;
 mod pr;
 use crate::db::{self, arg, err, Result};
 use rusqlite::{params, Connection};
@@ -213,6 +214,7 @@ pub fn dispatch(db: &Connection, dir: &Path, op: &str, v: &Value) -> Result<Valu
     match op {
         "github_pr_preview" => pr::preview(db, dir, arg(v, "root")?),
         "github_create_pr" => pr::create(db, dir, v),
+        "github_repositories" => import::list(dir, v),
         "github_status" => status(db, dir),
         "github_avatar" => {
             use base64::{engine::general_purpose::STANDARD, Engine};

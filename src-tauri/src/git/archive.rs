@@ -305,6 +305,19 @@ fn record_for(c: &Checkout, discard: bool) -> Result<Record> {
     })
 }
 impl Checkout {
+    fn for_root(
+        db: &Connection,
+        id: String,
+        repo: String,
+        path: String,
+        legacy: &Path,
+    ) -> Result<Self> {
+        let store=db.query_row("SELECT b.path,s.projects FROM root_storage s JOIN roots r ON r.id=s.root JOIN project_backings b ON b.repo=r.repo WHERE r.id=?",[&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().map_err(err)?;
+        match store {
+            Some((backing, projects)) => Self::registered(id, backing, path, Path::new(&projects)),
+            None => Self::registered(id, repo, path, legacy),
+        }
+    }
     fn registered(id: String, repo: String, path: String, workspaces: &Path) -> Result<Self> {
         component(&id)?;
         let path = PathBuf::from(path);
@@ -378,6 +391,9 @@ fn undo_stage(c: &Checkout, saved: &Record) -> Result<()> {
     Ok(())
 }
 fn purge_stage(c: &Checkout, saved: &Record) -> Result<()> {
+    if !c.path.exists() {
+        super::storage::remove_branch_link(&c.path, &saved.branch, &c.id)?;
+    }
     let staged = c.staged();
     if !exists(&staged.path)? {
         return Ok(());
@@ -437,7 +453,7 @@ fn restore_checkout(c: &Checkout, saved: &Record) -> Result<()> {
             return Err("Archived workspace files are missing.".into());
         }
     }
-    Ok(())
+    super::storage::branch_link(&c.path, &saved.branch, &c.id)
 }
 // The SQLite archive flag is the commit point. A crash before it must return
 // the original dirty checkout; after it, only the recorded staging path is purged.
@@ -459,7 +475,7 @@ pub(crate) fn recover(db: &Connection, workspaces: &Path) -> Result<()> {
     drop(q);
     for (id, repo, path, archived, raw) in records {
         let saved: Record = serde_json::from_str(&raw).map_err(err)?;
-        let c = Checkout::registered(id, repo, path, workspaces)?;
+        let c = Checkout::for_root(db, id, repo, path, workspaces)?;
         if archived {
             purge_stage(&c, &saved)?;
         } else {
@@ -535,7 +551,7 @@ pub(crate) fn set_archived(
         if !archive && record.is_none() && Path::new(&path).is_dir() {
             continue;
         } // A flag-only archive from an older build.
-        let c = Checkout::registered(id, repo, path, workspaces)?;
+        let c = Checkout::for_root(db, id, repo, path, workspaces)?;
         let saved = match record {
             Some(raw) => serde_json::from_str(&raw).map_err(err)?,
             None if archive => record_for(&c, discard)?,
@@ -648,7 +664,8 @@ mod tests {
         )
         .unwrap();
         let key = w["root"].as_str().unwrap();
-        let c = Checkout::registered(
+        let c = Checkout::for_root(
+            &db,
             key.into(),
             repo.to_str().unwrap().into(),
             db::root(&db, key).unwrap().to_str().unwrap().into(),

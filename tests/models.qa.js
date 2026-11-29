@@ -237,8 +237,9 @@ window.qaModels = async ({
   );
   await press('#model-picker [data-page="efforts"]');
   assert(
-    !el('#model-picker [data-effort=""]') &&
-      !!el('#model-picker [data-effort="ultra"]'),
+    [...el("#model-picker").querySelectorAll("[data-effort]")]
+      .map((row) => row.dataset.effort)
+      .join() === "low,medium,high,xhigh,max,ultra",
     "Codex effort choices come directly from that model",
   );
   escape();
@@ -253,6 +254,22 @@ window.qaModels = async ({
   );
   escape();
   await click('#dialog [data-action="dismiss"]');
+  await call("setting", { key: "model_claude", value: "retired-claude-model" });
+  await action("preferences");
+  await click('[data-x="back"]');
+  await click('#nav [data-action="create"]');
+  await press("#dialog .model-control");
+  await press('#model-picker [data-page="providers"]');
+  await press('#model-picker [data-provider="claude"]');
+  await press(`#model-picker [data-model="${opus}"]`);
+  await until(() => !el("#model-picker"), "Accept replacement Claude model");
+  assert(
+    el('#dialog [name="provider"]').value === "claude" &&
+      el("#dialog .model-control").textContent.includes("Opus 5.5"),
+    "A retired provider override can be replaced directly from the live catalog",
+  );
+  await click('#dialog [data-action="dismiss"]');
+  await call("setting", { key: "model_claude", value: "" });
   await action("preferences");
   await click('[data-page="models"]');
   await get(`[data-add-model="${astra}"]`);
@@ -358,7 +375,8 @@ window.qaModels = async ({
   await click('[data-page="appearance"]');
   await click('[data-choice="theme"][data-value="slate"]');
   await click('[data-x="back"]');
-  await click('.workspace-heading [data-action="add-project"]');
+  await click('.workspace-heading [data-action="workspace-list-menu"]');
+  await click('#action-menu [data-action="add-project"]');
   await changeChoice("#picker-location", "remote");
   await until(
     () => el("#picker-search") && el("#picker-location").value === "remote",
@@ -377,7 +395,8 @@ window.qaModels = async ({
   );
   const draft = el('[name="draft"]');
   text(draft, "Draft survives model clicks");
-  await changeChoice(".workspace-bar .choice-trigger", fixture.id);
+  await press(".workspace-bar .project-trigger");
+  await press(`#repo-picker [data-repository="${fixture.id}"]`);
   await until(() => !el(".base-trigger").disabled, "Load chosen repository");
   assert(
     new FormData(draft.form).get("repo") === fixture.id &&
@@ -472,10 +491,18 @@ window.qaModels = async ({
   await call("qa_model_catalog_version", { expanded: true });
   await press("#model-picker [data-retry]");
   await press('#model-picker [data-model="gpt-fixture-next"]');
+  await press("#composer .model-control");
+  await press('#model-picker [data-page="speeds"]');
+  await press('#model-picker [data-speed="burst-test"]');
+  await until(
+    () => el(".compose-foot .model-speed")?.textContent.includes("burst-test"),
+    "A newly advertised service tier can be selected",
+  );
+  escape();
   await checkArgs(
     "Check a newly advertised effort",
     false,
-    "default",
+    "burst-test",
     "novel-test",
     "gpt-fixture-next",
   );
@@ -513,6 +540,7 @@ window.qaModels = async ({
     original,
     text: original + "// choice fixture\n",
   });
+  await click('[data-action="panel"][data-id="changes"]');
   await action("refresh");
   await click(`[data-action="diff"][data-path="${path}"]`);
   await changeChoice("#diff-scope", "working");

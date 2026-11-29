@@ -158,7 +158,6 @@ fn cli_args(
             if !speed.is_empty() {
                 let tier = match speed.as_str() {
                     "standard" => "default",
-                    "fast" => "fast",
                     tier => tier,
                 };
                 push("-c");

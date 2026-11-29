@@ -16,7 +16,11 @@
           <div id="brand" data-tauri-drag-region></div>
           <nav id="nav"></nav>
           <div id="workspaces">
-            <div class="workspace-heading"></div>
+            <div
+              class="workspace-heading sidebar-heading"
+              id="workspace-list-heading"
+              data-context="workspace-list"
+            ></div>
             <div id="workspace-projects"><div></div></div>
           </div>
           <footer id="sidefoot"></footer>
@@ -24,15 +28,28 @@
       </div>
       <div class="divider" id="split-left"></div>
       <main id="center">
-        <header id="tabs" data-tauri-drag-region></header>
+        <header id="tabs">
+          <div id="workspace-titlebar" data-tauri-drag-region></div>
+          <nav id="chat-tabs" hidden></nav>
+        </header>
         <section id="view"></section>
-        <div id="composer"></div>
+        <div id="composer" hidden></div>
       </main>
       <div class="divider" id="split-right"></div>
       <div class="side-pane" id="right-pane">
         <aside id="inspector">
           <header id="githead"></header>
-          <nav id="inspect-tabs"></nav>
+          <nav id="inspect-tabs">
+            <div id="inspect-panels"></div>
+            <input
+              id="file-filter"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              hidden
+            />
+            <div id="inspect-actions"></div>
+          </nav>
           <div id="inspect-content"></div>
           <div id="term-resize"></div>
           <section id="dock">

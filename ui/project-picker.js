@@ -21,6 +21,14 @@ function note(text) {
   return `<p class="picker-note">${esc(text)}</p>`;
 }
 
+export async function chooseLocalRepository() {
+  const path = await choosePath({
+    directory: true,
+    multiple: false,
+    title: L("Open a Git repository", "開啟 Git 儲存庫"),
+  });
+  return path ? (await call("repo_add", { path })).id : null;
+}
 export function openProjectPicker({
   location = "local",
   repos,
@@ -29,9 +37,12 @@ export function openProjectPicker({
   terminalModule,
   local,
   remote,
+  localOnly = false,
+  onClose,
 }) {
   const d = $("#project-picker");
   if (d.open) return;
+  if (onClose) d.addEventListener("close", onClose, { once: true });
   d.innerHTML = `<header>${choiceField({
     id: "picker-location",
     label: L("Project location", "專案位置"),
@@ -50,6 +61,7 @@ export function openProjectPicker({
     source = d.querySelector("#picker-location"),
     selection = d.querySelector(".picker-selection"),
     use = d.querySelector('[data-pick="use"]');
+  source.parentElement.hidden = localOnly;
   let version = 0,
     locked = false,
     step = "",
@@ -111,15 +123,20 @@ export function openProjectPicker({
   }
   function localRepos() {
     step = "local";
-    body.innerHTML = `<h3>${L("Choose a local repository", "選擇本機儲存庫")}</h3>${repos.length ? search(L("Find a repository…", "搜尋儲存庫⋯")) : ""}<div class="picker-list"></div>
-      ${item("open", "", icon("FolderOpen"), L("Open a folder…", "開啟資料夾⋯"), L("Choose in Finder", "在 Finder 中選擇"))}`;
+    body.innerHTML = `<div class="project-sources">
+      ${item("open", "", icon("FolderOpen"), L("Open project", "開啟本機專案"))}
+      ${item("github", "", icon("Github"), L("Open GitHub project", "開啟 GitHub 專案"))}
+      ${item("link", "", icon("Link2"), L("Clone from URL…", "從網址複製⋯"))}
+      ${item("quick", "", icon("FolderPlus"), L("Quick start", "快速開始"))}</div>
+      ${repos.length ? `<h3>${L("Recent projects", "最近專案")}</h3>${search(L("Find a repository…", "搜尋儲存庫⋯"))}` : ""}<div class="picker-list"></div>`;
     if (!repos.length) {
       body.querySelector('[data-pick="open"]').focus();
       return;
     }
     filter((q) => {
       body.querySelector(".picker-list").innerHTML =
-        repos
+        [...repos]
+          .sort((a, b) => b.opened - a.opened)
           .filter((r) =>
             (r.name + " " + r.path).toLowerCase().includes(q.toLowerCase()),
           )
@@ -129,6 +146,122 @@ export function openProjectPicker({
           .join("") ||
         note(L("No matching repositories.", "沒有符合的儲存庫。"));
     });
+  }
+  const backLocal = () => tool("local", "ArrowLeft", t("Back"));
+  function projectEntry(quick, value = "") {
+    reset();
+    step = quick ? "quick" : "link";
+    const label = quick
+      ? L("Project name", "專案名稱")
+      : L("Repository URL", "儲存庫網址");
+    body.innerHTML = `<div class="picker-path">${backLocal()}<h3>${quick ? L("Quick start", "快速開始") : L("Clone from URL", "從網址複製")}</h3></div>
+      <form class="project-entry"><label>${label}<input required name="project" maxlength="${quick ? 100 : 2048}" placeholder="${quick ? L("My project", "我的專案") : "https://github.com/owner/repository"}" value="${esc(value)}" autocomplete="off" spellcheck="false"></label>
+      <button class="primary" type="submit">${quick ? t("Create") : L("Clone project", "複製專案")}</button></form><p class="picker-note" role="status"></p>`;
+    const form = body.querySelector("form"),
+      input = form.elements.project;
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (input.value.trim())
+        importProject(quick, input.value.trim()).catch(setError);
+    };
+    input.focus();
+  }
+  async function importProject(quick, value) {
+    if (locked) return;
+    lock(true);
+    setError();
+    const status = body.querySelector('[role="status"]');
+    if (status)
+      status.textContent = quick
+        ? L("Creating project…", "正在建立專案⋯")
+        : L("Cloning repository…", "正在複製儲存庫⋯");
+    try {
+      const result = await call(
+        quick ? "project_quick" : "project_clone",
+        quick ? { name: value } : { url: value },
+      );
+      await local(result.id);
+      lock(false);
+      close();
+    } finally {
+      lock(false);
+      if (status) status.textContent = "";
+    }
+  }
+  function githubRepos() {
+    reset();
+    step = "github";
+    const generation = version;
+    const label = L("Search GitHub repositories", "搜尋 GitHub 儲存庫");
+    body.innerHTML = `<div class="picker-path">${backLocal()}<h3>${L("GitHub repositories", "GitHub 儲存庫")}</h3></div>${search(label)}
+      <div class="picker-list"></div><p class="picker-note" role="status"></p>${item("link", "", icon("Link2"), L("Enter repository URL…", "輸入儲存庫網址⋯"))}`;
+    const input = body.querySelector("input"),
+      list = body.querySelector(".picker-list"),
+      status = body.querySelector('[role="status"]');
+    let items = [],
+      page = 1,
+      more = false,
+      loading = false;
+    function draw() {
+      const q = input.value.trim().toLowerCase();
+      list.innerHTML =
+        items
+          .filter((r) => r.name.toLowerCase().includes(q))
+          .map((r) =>
+            item(
+              "clone",
+              r.name,
+              icon("FolderGit2"),
+              r.name,
+              r.private ? L("Private", "私人") : "",
+            ),
+          )
+          .join("") || (loading ? "" : note(t("No matches.")));
+      if (more && !loading)
+        list.insertAdjacentHTML(
+          "beforeend",
+          item(
+            "github-more",
+            "",
+            icon("Ellipsis"),
+            L("Load more repositories", "載入更多儲存庫"),
+          ),
+        );
+    }
+    async function loadPage() {
+      if (loading) return;
+      loading = true;
+      setError();
+      status.textContent = L("Loading repositories…", "正在讀取儲存庫⋯");
+      draw();
+      try {
+        const result = await call("github_repositories", { page });
+        if (!current(generation)) return;
+        items.push(...result.items);
+        more = result.more;
+        page++;
+      } catch (e) {
+        if (current(generation)) {
+          setError(e);
+          more = true;
+        }
+      } finally {
+        if (current(generation)) {
+          loading = false;
+          status.textContent = "";
+          draw();
+        }
+      }
+    }
+    list.onclick = (e) => {
+      if (e.target.closest('[data-pick="github-more"]')) {
+        e.stopPropagation();
+        loadPage();
+      }
+    };
+    input.oninput = draw;
+    input.focus();
+    loadPage();
   }
   async function hosts() {
     reset();
@@ -398,6 +531,17 @@ export function openProjectPicker({
     switch (action) {
       case "cancel":
         return close();
+      case "local":
+        reset();
+        return localRepos();
+      case "link":
+        return projectEntry(false, value);
+      case "quick":
+        return projectEntry(true);
+      case "github":
+        return githubRepos();
+      case "clone":
+        return importProject(false, value);
       case "hosts":
         return hosts();
       case "host":
@@ -424,13 +568,8 @@ export function openProjectPicker({
         try {
           let id = value;
           if (action === "open") {
-            const path = await choosePath({
-              directory: true,
-              multiple: false,
-              title: L("Open a Git repository", "開啟 Git 儲存庫"),
-            });
-            if (!path) return;
-            id = (await call("repo_add", { path })).id;
+            id = await chooseLocalRepository();
+            if (!id) return;
           }
           await local(id);
           lock(false);
@@ -495,7 +634,13 @@ export function openProjectPicker({
       return;
     }
     const input = body.querySelector("#picker-search");
-    const rows = [...body.querySelectorAll(".picker-item")];
+    const rows = [
+      ...body.querySelectorAll(
+        e.target === input && step === "local"
+          ? ".picker-list .picker-item"
+          : ".picker-item",
+      ),
+    ];
     const i = rows.indexOf(e.target);
     if (e.target === input && e.key === "Enter") {
       e.preventDefault();

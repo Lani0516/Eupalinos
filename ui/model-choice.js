@@ -54,13 +54,12 @@ export function effortName(level) {
   return Object.hasOwn(names, level) ? L(...names[level]) : level || "";
 }
 export function speedName(speed) {
-  return (
-    { standard: L("Standard", "標準"), fast: "Fast", ultrafast: "Ultrafast" }[
-      speed
-    ] ||
-    speed ||
-    ""
-  );
+  const names = {
+    standard: L("Standard", "標準"),
+    fast: "Fast",
+    ultrafast: "Ultrafast",
+  };
+  return Object.hasOwn(names, speed) ? names[speed] : speed || "";
 }
 export function titleFor(model, provider) {
   if (!model && hasCatalog(provider))
@@ -84,7 +83,12 @@ export function optionSummary({ effort, speed }) {
     .join(" · ");
 }
 export function modelCaption({ provider, model, effort, speed }) {
-  return `${agentLogo(provider)}<span class="model-name" title="${esc(model || providers[provider])}">${esc(titleFor(model, provider))}</span>${effort ? `<small>${esc(effortName(effort))}</small>` : ""}${speed ? `<small class="model-speed">${speed !== "standard" ? icon("Zap", 12) : ""}${speedName(speed)}</small>` : ""}${icon("ChevronDown", 12)}`;
+  return `${agentLogo(provider)}<span class="model-name" title="${esc(model || providers[provider])}">${esc(titleFor(model, provider))}</span>${effort ? `<small>${esc(effortName(effort))}</small>` : ""}${speed ? `<small class="model-speed">${["fast", "ultrafast"].includes(speed) ? icon("Zap", 12) : ""}${esc(speedName(speed))}</small>` : ""}${icon("ChevronDown", 12)}`;
+}
+export function paintModelChoice(trigger, choice) {
+  trigger.innerHTML = modelCaption(choice);
+  const surface = trigger.closest(".composer-box, form");
+  if (surface) surface.dataset.ultra = String(choice.effort === "ultra");
 }
 export function modelField(choice) {
   return `<input type="hidden" name="provider" value="${esc(choice.provider)}"><button type="button" class="workspace-select model-control" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Choose agent and model", "選擇代理與模型")}">${modelCaption(choice)}</button>`;
@@ -92,12 +96,13 @@ export function modelField(choice) {
 export function bindModelField(form, initial, state, manage, rootId) {
   let current = initial;
   const trigger = form.querySelector(".model-control");
+  form.dataset.ultra = String(initial.effort === "ultra");
   if (hasCatalog(initial.provider))
     liveChoice(state.settings, initial, rootId)
       .then((next) => {
         if (form.isConnected && current === initial) {
           current = next;
-          trigger.innerHTML = modelCaption(next);
+          paintModelChoice(trigger, next);
         }
       })
       .catch((e) => {
@@ -119,7 +124,7 @@ export function bindModelField(form, initial, state, manage, rootId) {
           trigger.removeAttribute("title");
           current = next;
           form.elements.provider.value = next.provider;
-          trigger.innerHTML = modelCaption(next);
+          paintModelChoice(trigger, next);
         },
         returnFocus: () => form.elements.draft || trigger,
       });

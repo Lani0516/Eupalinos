@@ -3,6 +3,7 @@
     window.__TAURI_INTERNALS__.invoke("dispatch", { op, data });
   const delay = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (fn, msg, attempts = 160) => {
+    await call("qa_step", { step: msg });
     for (let i = 0; i < attempts; i++) {
       const got = await fn();
       if (got) return got;
@@ -20,6 +21,37 @@
   const text = (e, t) => {
     e.value = t;
     e.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const focusWindow = async () => {
+    if (!document.hasFocus()) {
+      await call("qa_focus");
+      await until(
+        () => document.hasFocus(),
+        "Focus the QA window for keyboard input",
+      );
+    }
+  };
+  const enterTerminalLine = async (input, line) => {
+    await focusWindow();
+    const clipboard = new DataTransfer();
+    clipboard.setData("text/plain", line);
+    input.focus();
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: clipboard,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 13,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
   };
   const results = [];
   const uiFailures = [];
@@ -155,22 +187,52 @@
       }
       await delay(120);
     }
-    async function chooseAgent(provider) {
-      await click("#dialog .model-control");
-      await click('#model-picker [data-page="providers"]');
-      await click(`#model-picker [data-provider="${provider}"]`);
-      el("#model-picker input").dispatchEvent(
+    const keydown = (target, key, extra = {}) =>
+      target.dispatchEvent(
         new KeyboardEvent("keydown", {
-          key: "Escape",
+          key,
           bubbles: true,
           cancelable: true,
+          ...extra,
         }),
       );
+    async function sidebarContext(selector) {
+      const target = el(selector);
+      const bounds = target.getBoundingClientRect();
+      const nativeMenu = target.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: bounds.left + 30,
+          clientY: bounds.top + 12,
+        }),
+      );
+      if (nativeMenu) throw Error("Sidebar exposed the WebView context menu");
+      return until(() => el("#action-menu"), "Open sidebar context menu");
+    }
+    async function pickRepo(id) {
+      await click(".project-trigger");
+      await click('[data-repository="' + id + '"]');
+    }
+    async function pickAgent(id) {
+      await click("#dialog .model-control");
+      await click('[data-page="providers"]');
+      await click('[data-provider="' + id + '"]');
+      await until(() => el('[name="provider"]').value === id, "Select agent");
+      keydown(el("#model-picker input"), "Escape");
     }
     await choice('[data-pref="language"]', "zh-Hant");
     assert(
       el(".guide-card h1").textContent.includes("設定"),
       "First-run language switches immediately",
+    );
+    await choice('[data-pref="storage_root"]', dir + "/workspace home");
+    assert(
+      (await call("state")).settings.some(
+        (s) => s.key === "storage_root" && s.value === dir + "/workspace home",
+      ),
+      "Choose checkout storage during first-run setup",
     );
     await click('[data-choice="theme"][data-value="slate"]');
     assert(
@@ -228,7 +290,10 @@
     const sidebarToggleClearsLights = (selector) =>
       el(selector).getBoundingClientRect().left * 0.7 >= lightsRight + 4;
     assert(
-      sidebarToggleClearsLights('#chrome [data-action="left"]'),
+      await until(
+        () => sidebarToggleClearsLights('#chrome [data-action="left"]'),
+        "Apply the window-control gutter after native zoom",
+      ),
       "Sidebar toggle clears native controls at minimum zoom",
     );
     await click('#chrome [data-action="left"]');
@@ -530,6 +595,12 @@
     );
     await click('#project-picker [data-pick="cancel"]');
     const toggle = '[data-action="repo-toggle"][data-id="my-workspaces"]';
+    const headingOptions =
+      '.workspace-heading [data-action="workspace-list-menu"]';
+    async function addProjectFromSidebar() {
+      await click(headingOptions);
+      await click('#action-menu [data-action="add-project"]');
+    }
     const projects = el("#workspace-projects");
     const layout = el("#layout");
     function checkSizeTransition(selector, target, property, measure, name) {
@@ -570,11 +641,18 @@
         }
       }
     }
-    const addProject = el('.workspace-heading [data-action="add-project"]');
-    checkUI(
-      getComputedStyle(addProject).opacity === "1" &&
-        getComputedStyle(addProject).pointerEvents !== "none",
-      "The sidebar add-project control is visible without hovering",
+    const headingButton = el(headingOptions);
+    const optionsBox = headingButton.getBoundingClientRect();
+    assert(
+      el(toggle + " span").getBoundingClientRect().right <= optionsBox.left &&
+        optionsBox.right <= el(toggle + " svg").getBoundingClientRect().left &&
+        headingButton.contains(
+          document.elementFromPoint(
+            optionsBox.left + optionsBox.width / 2,
+            optionsBox.top + optionsBox.height / 2,
+          ),
+        ),
+      "The workspace heading places its title, options, and disclosure in visual order with a clickable options button",
     );
     if (projects.inert) await click(toggle);
     await click(toggle);
@@ -585,16 +663,119 @@
       "My workspaces collapses the whole project list",
     );
     checkPaneTransitions();
-    el(toggle).focus();
+    if (projects.inert) await click(toggle);
+    const projectRow = "#project-row-" + secondRepo.id;
+    const projectToggle = projectRow + " .repo-toggle";
+    const projectAdd = projectRow + ' [data-action="create"]';
+    const projectMore = projectRow + ' [data-action="project-menu"]';
+    const headingMenu = await sidebarContext(".workspace-heading");
     assert(
-      getComputedStyle(el('.workspace-heading [data-action="add-project"]'))
-        .opacity === "1",
-      "The add-project control is visible with keyboard focus on the workspace heading",
+      headingMenu.querySelector('[data-action="add-project"]') &&
+        headingMenu.querySelector('[data-action="archive"]'),
+      "Workspace list right-click replaces Reload with project and archive actions",
     );
-    await click('.workspace-heading [data-action="add-project"]');
+    keydown(document.activeElement, "Escape");
+    const transparent = "rgba(0, 0, 0, 0)";
+    await call("qa_focus");
+    el(projectToggle).focus();
+    const chosenSurface = await until(() => {
+      const surface = getComputedStyle(el(projectRow)).backgroundColor;
+      return (
+        surface !== transparent &&
+        getComputedStyle(el(projectMore)).opacity === "1" &&
+        surface
+      );
+    }, "Wait for the focused project's highlight and options");
     assert(
-      el("#picker-location").value === "local",
-      "The shared project picker starts on Local",
+      chosenSurface !== transparent &&
+        getComputedStyle(el(projectToggle)).backgroundColor === transparent &&
+        getComputedStyle(
+          el(projectRow + " .repo-indicator .lucide-chevron-right"),
+        ).opacity === "1" &&
+        getComputedStyle(el(projectMore)).opacity === "1",
+      "A focused project label reveals disclosure and options on one shared surface",
+    );
+    el(projectAdd).focus();
+    await until(
+      () => getComputedStyle(el(projectRow)).backgroundColor === chosenSurface,
+      "Keep the row highlight when focus moves to the plus",
+    );
+    assert(
+      getComputedStyle(el(projectRow)).backgroundColor === chosenSurface &&
+        getComputedStyle(el(projectAdd)).backgroundColor === transparent,
+      "Focusing the plus uses the same project row highlight",
+    );
+    keydown(el(projectAdd), "F10", { shiftKey: true });
+    await until(() => el("#action-menu"), "Open project menu with Shift+F10");
+    keydown(document.activeElement, "ArrowDown");
+    assert(
+      document.activeElement.dataset.action === "create-from",
+      "Arrow keys move through project commands",
+    );
+    keydown(document.activeElement, "Escape");
+    assert(
+      document.activeElement === el(projectAdd),
+      "Escape returns focus to the initiating control",
+    );
+    const projectMenu = await sidebarContext(projectRow + " .repo-name");
+    assert(
+      projectMenu.getAttribute("aria-label") === "demo-library" &&
+        projectMenu.querySelector('[data-action="create"]').dataset.repo ===
+          secondRepo.id,
+      "Project context menu names and targets the clicked repository",
+    );
+    await call("qa_capture", { name: "sidebar-project-menu" });
+    await click('#action-menu [data-action="create-from"]');
+    await until(
+      () => el("#base-picker:not([hidden])"),
+      "Create from goes straight to branch selection",
+    );
+    assert(
+      el('[name="repo"]').value === secondRepo.id &&
+        document.activeElement === el("#base-picker input"),
+      "Create from opens the correct project's branch picker",
+    );
+    keydown(document.activeElement, "Escape");
+    await action("dismiss");
+    await click(projectMore);
+    await click('#action-menu [data-action="project-settings"]');
+    await until(
+      () => el('.pref-link.current[data-page="' + secondRepo.id + '"]'),
+      "Open the clicked project's configuration",
+    );
+    await click('[data-x="back"]');
+    await sidebarContext(projectRow + " .repo-name");
+    await click('#action-menu [data-action="project-visibility"]');
+    await until(() => !el(projectRow), "Hide the project from the sidebar");
+    assert(
+      (await call("state")).repoPrefs.some(
+        (p) =>
+          p.repo === secondRepo.id &&
+          p.key === "sidebar_hidden" &&
+          p.value === "on",
+      ),
+      "Project visibility is saved without removing the project",
+    );
+    await action("toggle-hidden-projects");
+    await sidebarContext(projectRow + " .repo-name");
+    await click('#action-menu [data-action="project-visibility"]');
+    await until(
+      () => el(projectRow) && !el(".hidden-projects"),
+      "Unhide the project",
+    );
+    await call("qa_focus");
+    el(toggle).focus();
+    await until(
+      () => getComputedStyle(el(".workspace-heading")).outlineStyle === "solid",
+      "Show the shared outline when the workspace heading has focus",
+    );
+    await call("qa_capture", { name: "sidebar-workspace-heading" });
+    const wasCollapsed = projects.inert;
+    await addProjectFromSidebar();
+    assert(
+      el("#picker-location").value === "local" &&
+        projects.inert === wasCollapsed,
+      "The heading options open the local project picker without toggling the workspace list",
     );
     assert(
       getComputedStyle(el("#project-picker")).animationName === "none",
@@ -622,11 +803,41 @@
     );
     const draft = "Make the sidebar easier to navigate with the keyboard.";
     text(draftBox, draft);
+    await click(".project-trigger");
+    const projectSearch = el("#repo-picker input");
+    assert(
+      document.activeElement === projectSearch &&
+        el('[data-repository="' + r.id + '"]').getAttribute("aria-pressed") ===
+          "true",
+      "Project picker focuses search and marks the current repository",
+    );
+    await call("qa_capture", { name: "repo-picker" });
+    text(projectSearch, "no project matches me");
+    assert(
+      el("#repo-picker .choice-list").textContent.includes("No matches") &&
+        !!el(".add-repository"),
+      "Adding a project remains reachable with no search matches",
+    );
+    text(projectSearch, "demo-library");
+    keydown(projectSearch, "ArrowDown");
+    assert(
+      document.activeElement.dataset.repository === secondRepo.id,
+      "Project results are keyboard accessible",
+    );
+    document.activeElement.click();
+    await until(
+      () => el('[name="base"]').value === "integration",
+      "Switching project loads its starting ref",
+    );
+    assert(draftBox.value === draft, "Switching project keeps the typed task");
+    await pickRepo(r.id);
+    await until(
+      () => !el(".base-trigger").disabled,
+      "Restore project branches",
+    );
     await click(".branch-options");
     const mainRow = el('[data-ref="refs/remotes/origin/main"]');
-    const localSidebar = el('[data-ref="feature/sidebar-navigation"]');
     const sidebarRef = "refs/remotes/origin/feature/sidebar-navigation";
-    const remoteSidebar = el(`[data-ref="${sidebarRef}"]`);
     assert(
       document.activeElement === el(".branch-search input") &&
         el(".base-trigger strong").textContent === "main" &&
@@ -635,6 +846,19 @@
         !el('[data-ref="main"]'),
       "The picker focuses search and shows one main while selecting the remote default",
     );
+    await call("qa_capture", { name: "branch-picker" });
+    assert(
+      el("#ref-results").querySelectorAll("[data-ref]").length === 80,
+      "Large branch lists render an initial page",
+    );
+    await click("[data-more-refs]");
+    assert(
+      document.activeElement.hasAttribute("data-ref") &&
+        !!el('[data-ref="topic/qa-085"]'),
+      "More branches load in place with keyboard focus at the next page",
+    );
+    const localSidebar = el('[data-ref="feature/sidebar-navigation"]');
+    const remoteSidebar = el(`[data-ref="${sidebarRef}"]`);
     assert(
       localSidebar?.querySelector(".ref-name").textContent ===
         remoteSidebar?.querySelector(".ref-name").textContent &&
@@ -644,7 +868,12 @@
           .textContent === "release/stable",
       "Remote names omit the prefix and divergent branches show their source",
     );
-    await call("qa_capture", { name: "branch-picker" });
+    text(el(".branch-search input"), "qa-085");
+    assert(
+      !!el('[data-ref="topic/qa-085"]') && !el("[data-more-refs]"),
+      "Branch search includes every ref across pages",
+    );
+    text(el(".branch-search input"), "");
     await click('[data-ref-tab="tags"]');
     await click('[data-ref="refs/tags/release/preview"]');
     assert(
@@ -663,8 +892,8 @@
     await click(".ref-overrides summary");
     text(el('[name="name"]'), "修正導覽");
     text(el('[name="branch"]'), "work/navigation");
-    await chooseAgent("claude");
-    await choice('[name="repo"]', secondRepo.id);
+    await pickAgent("claude");
+    await pickRepo(secondRepo.id);
     await until(() => !el(".base-trigger").disabled, "Second repository ready");
     assert(
       el('[name="draft"]').value === draft &&
@@ -673,8 +902,8 @@
         el('[name="provider"]').value === "claude",
       "Changing repositories preserves the name, edited branch and agent",
     );
-    await choice('[name="repo"]', r.id);
-    await chooseAgent("codex");
+    await pickRepo(r.id);
+    await pickAgent("codex");
     await until(
       () => !el(".base-trigger").disabled,
       "Original repository ready",
@@ -737,6 +966,11 @@
     await click("#dialog [type=submit]");
     await until(() => el("#prompt"), "Open chat");
     let state = await call("state");
+    assert(
+      state.roots[0].path.startsWith(dir + "/workspace home/projects/") &&
+        state.roots[0].path.split("/").pop().startsWith("work-navigation-"),
+      "New workspace uses the chosen folder and branch name",
+    );
     const root = state.roots[0].id,
       chat = state.chats[0].id;
     const selectedRef = (await call("branches", { repo: r.id })).refs.find(
@@ -759,12 +993,92 @@
       el(".send").disabled && !el("#chat-status").textContent.trim(),
       "An empty chat keeps sending disabled and unreported metrics out of the composer",
     );
+    const srcFolder = '#file-results [data-action="dir"][data-path="src"]';
+    const activeTerminalTab = () => el('#dockhead [data-action="term-tab"].on');
+    await until(
+      () => el(srcFolder) && el("#dock-mount .xterm") && activeTerminalTab(),
+      "Open the workspace file tree and shell",
+    );
+    const firstShell = activeTerminalTab().dataset.id;
+    const folderBounds = el(srcFolder).getBoundingClientRect(),
+      dockBounds = el("#dock-mount").getBoundingClientRect();
+    const chatBar = el("#chat-tabs").getBoundingClientRect();
+    const inspectorBar = el("#inspect-tabs").getBoundingClientRect();
+    assert(
+      el("#workspace-titlebar .workspace-title").textContent ===
+        "Workspace navigation" &&
+        !el(".workspace-title svg") &&
+        el("#chat-tabs .tab.on") &&
+        el('#chat-tabs [data-action="newchat"]') &&
+        chatBar.top >=
+          el("#workspace-titlebar").getBoundingClientRect().bottom - 1 &&
+        Math.abs(chatBar.bottom - inspectorBar.bottom) < 1,
+      "The plain workspace title sits above a separate chat row aligned with the inspector tabs",
+    );
+    assert(
+      el("#file-filter").hidden &&
+        el('#inspect-tabs [data-action="toggle-file-search"]').getAttribute(
+          "aria-expanded",
+        ) === "false" &&
+        folderBounds.top >= inspectorBar.bottom &&
+        folderBounds.top - inspectorBar.bottom < 12,
+      "Workspace files start directly below the toolbar with search collapsed",
+    );
+    assert(
+      !el("#right-pane").inert &&
+        folderBounds.width > 0 &&
+        folderBounds.left >= el("#center").getBoundingClientRect().right - 1 &&
+        dockBounds.top >= folderBounds.bottom &&
+        dockBounds.height > 0 &&
+        activeTerminalTab().textContent === "Terminal",
+      "An empty workspace opens files at the top right and an interactive shell below",
+    );
+    await click(srcFolder);
+    const nestedFile =
+      '#file-results [data-action="file"][data-path="src/navigation.ts"]';
+    await until(() => el(nestedFile), "Expand a local folder");
     await until(
       () =>
-        el("#inspect-content").textContent.includes("Working tree is clean"),
-      "Workspace ready for screenshot",
+        [
+          ["src/main.js", "javascript"],
+          ["src/preview.svg", "image"],
+          ["workspace-preview.html", "html"],
+        ].every(
+          ([path, type]) =>
+            el(
+              `#file-results [data-path="${path}"] use[href="./file-icons.svg#${type}"]`,
+            )?.getBBox().width > 0,
+        ),
+      "Render the bundled SVG symbols in WKWebView",
+    );
+    assert(
+      !el(srcFolder).querySelector(".file-icon"),
+      "The file tree keeps an outline icon for the expanded folder",
     );
     await call("qa_capture", { name: "empty-chat" });
+    await enterTerminalLine(
+      el("#dock-mount .xterm-helper-textarea"),
+      "mkdir from-terminal && printf 'CWD=%s\\n' \"$PWD\"",
+    );
+    await until(
+      async () =>
+        atob(
+          (await call("term_read", { id: firstShell, offset: 0 })).data,
+        ).includes("CWD=" + state.roots[0].path),
+      "Default shell starts in the selected worktree",
+    );
+    await until(
+      () => el('#file-results [data-action="dir"][data-path="from-terminal"]'),
+      "The tree reflects a folder created in the docked shell",
+    );
+    await click(nestedFile);
+    assert(
+      el(".file-code")?.textContent.includes("activeWorkspace") &&
+        el("#dock-mount .xterm") &&
+        activeTerminalTab()?.dataset.id === firstShell,
+      "Opening a nested file previews its contents and keeps the same workspace shell",
+    );
+    await action("chat");
     await action("draft-intro");
     assert(
       el("#prompt").value.startsWith("Explain how") &&
@@ -773,16 +1087,115 @@
       "A chat starter opens an editable draft before sending",
     );
     text(el("#prompt"), "");
+    await click('#composer [data-action="attach-menu"]');
+    const attachMenu = el("#action-menu");
+    assert(
+      !el("#dialog").open && attachMenu?.getAttribute("role") === "menu",
+      "Attachments open beside the composer",
+    );
+    keydown(document.activeElement, "ArrowDown");
+    assert(
+      document.activeElement.dataset.action === "attach",
+      "Attachment menu supports keyboard navigation",
+    );
+    document.activeElement.click();
+    await until(() => el("#pick-file"), "Open file chooser");
+    text(el("#pick-file"), "this-file-does-not-exist");
+    await until(
+      () => el("#pick-results").textContent.includes("No matches"),
+      "Empty file search gives feedback",
+    );
+    text(el("#pick-file"), "navigation.ts");
+    await until(
+      () => el('#pick-results [data-path="src/navigation.ts"]'),
+      "Filter a workspace file",
+    );
+    keydown(el("#pick-file"), "Enter");
+    await until(
+      () => el("#prompt")?.value.includes("@src/navigation.ts"),
+      "Reference the first matching file from the keyboard",
+    );
+    text(el("#prompt"), "");
     await click('#nav [data-action="create"]');
     assert(
       el(".workspace-bar") && el('[name="repo"]').value === r.id,
       "New workspace in a project skips choosing the repository again",
     );
     await action("dismiss");
+    await click('[data-action="panel"][data-id="changes"]');
+    await click('#tabs [data-action="right"]');
+    await call("repo_settings", {
+      repo: secondRepo.id,
+      setup: "pwd",
+      action: "",
+    });
     await click(
       '#workspaces [data-action="create"][data-repo="' + secondRepo.id + '"]',
     );
     await until(() => !el("#dialog [type=submit]").disabled, "Composer ready");
+    await click("#dialog .model-control");
+    await until(
+      () => el('[data-model="fixture-standard"]'),
+      "Local model catalog",
+    );
+    assert(
+      !el('[data-model="hidden-model"]'),
+      "Only listed catalog models appear",
+    );
+    const modelSearch = el("#model-picker input");
+    text(modelSearch, "Fixture Standard");
+    assert(
+      keydown(modelSearch, "Enter", { isComposing: true }) &&
+        !!el("#model-picker"),
+      "IME confirmation keeps model search open",
+    );
+    keydown(modelSearch, "Enter");
+    await until(
+      () => !el("#model-picker"),
+      "Choose a searched model with Enter",
+    );
+    await click("#dialog .model-control");
+    await click('[data-page="efforts"]');
+    assert(
+      !el('[data-effort="high"]'),
+      "Effort choices follow the selected model",
+    );
+    await click('[data-effort="max"]');
+    await until(
+      () => el('[data-page="efforts"]')?.textContent.includes("Max"),
+      "Apply Max effort",
+    );
+    keydown(el("#model-picker input"), "?", {
+      code: "Slash",
+      metaKey: true,
+      shiftKey: true,
+    });
+    await until(
+      () => !el("#dialog .model-control").textContent.includes("Max"),
+      "Cycle effort with the model-picker shortcut",
+    );
+    await click('[data-page="efforts"]');
+    await click('[data-effort="max"]');
+    await until(
+      () => el('[data-page="efforts"]')?.textContent.includes("Max"),
+      "Apply Max effort",
+    );
+    await until(
+      () => el('[data-page="speeds"]'),
+      "Selected model advertises Fast",
+    );
+    keydown(el("#model-picker input"), "F", { metaKey: true, shiftKey: true });
+    await until(
+      () => el('[data-page="speeds"]')?.textContent.includes("Fast"),
+      "Toggle Fast with the model-picker shortcut",
+    );
+    assert(
+      el('[data-page="speeds"]').textContent.includes("Fast") &&
+        el("#dialog .model-control").textContent.includes("Max"),
+      "Fast and effort update the workspace composer",
+    );
+    await call("qa_capture", { name: "model-picker" });
+    keydown(el("#model-picker input"), "Escape");
     const quick = el('[name="draft"]');
     const quickText = "Brief fixture turn";
     text(quick, quickText);
@@ -812,9 +1225,17 @@
     await until(
       () =>
         el(".naming-status") &&
-        el(".thread .message.user")?.textContent === quickText,
-      "Chat opens and displays the real prompt while the agent chooses names",
+        el(".thread .message.user")?.textContent === quickText &&
+        el("#prompt")?.value === "" &&
+        !el("#right-pane").inert &&
+        el(srcFolder) &&
+        el("#dock-mount .xterm") &&
+        activeTerminalTab()?.textContent === "Terminal" &&
+        activeTerminalTab().dataset.id !== firstShell,
+      "While the agent names the workspace, the prompt is in the transcript and the file tree and shell are available",
     );
+    const namingShell = activeTerminalTab().dataset.id;
+    el("#dock-mount .xterm-helper-textarea").focus();
     await until(
       () => el("#view").textContent.includes("Brief turn finished."),
       "Create and send from one prompt",
@@ -825,6 +1246,18 @@
     );
     const quickRoot = quickState.roots.find((r) => r.space === created[0]?.id);
     const quickChat = quickState.chats.find((c) => c.root === quickRoot?.id);
+    const quickTerms = (await call("term_list")).filter(
+      (t) => t.root === quickRoot.id,
+    );
+    assert(
+      el(srcFolder) &&
+        el("#inspect-content").dataset.filesRoot === quickRoot.id &&
+        activeTerminalTab()?.dataset.id === namingShell &&
+        quickTerms.some((t) => t.id === namingShell && t.name === "Terminal") &&
+        quickTerms.some((t) => t.name === "Setup" && t.exit === 0) &&
+        document.activeElement === el("#dock-mount .xterm-helper-textarea"),
+      "A workspace created with a prompt reopens a hidden inspector and keeps its shell and keyboard focus through naming and setup",
+    );
     assert(
       created.length === 1 &&
         quickRoot?.repo === secondRepo.id &&
@@ -835,6 +1268,79 @@
           (m) => m.role === "user" && m.body === quickText,
         ).length === 1,
       "The naming session resumes on its chosen branch with one visible user prompt",
+    );
+    assert(
+      quickChat.model === "fixture-standard" &&
+        quickChat.effort === "max" &&
+        quickChat.fast === 1 &&
+        quickState.chats.find((c) => c.id === chat).model !==
+          "fixture-standard",
+      "Workspace model selection persists only on its chat",
+    );
+    text(el("#prompt"), "Keep this draft");
+    await click("#composer .model-control");
+    await click('[data-model="fixture-compact"]');
+    await until(
+      async () =>
+        (await call("state")).chats.some(
+          (c) =>
+            c.id === quickChat.id &&
+            c.model === "fixture-compact" &&
+            c.effort === "low" &&
+            c.speed === "standard",
+        ),
+      "Changing models clears incompatible effort and Fast",
+    );
+    assert(
+      el("#prompt").value === "Keep this draft",
+      "Chat model switching preserves the message",
+    );
+    text(el("#prompt"), "");
+    await click("#composer .model-control");
+    await click('[data-model="fixture-standard"]');
+    await click("#composer .model-control");
+    await click('[data-page="efforts"]');
+    await click('[data-effort="ultra"]');
+    await until(
+      () => el(".composer-box").dataset.ultra === "true",
+      "Ultra turns on the rainbow outline",
+    );
+    assert(
+      getComputedStyle(el(".composer-box")).backgroundImage.includes(
+        "gradient",
+      ) && el(".model-control .brand-codex").complete,
+      "Ultra renders its colored border and brand logo",
+    );
+    await click('[data-page="speeds"]');
+    await click('[data-speed="fast"]');
+    await until(
+      () => el('[data-page="speeds"]')?.textContent.includes("Fast"),
+      "Apply Fast",
+    );
+    keydown(el("#model-picker input"), "Escape");
+    await click('[data-action="toggle-usage"]');
+    assert(el("#chat-status").hidden, "Context button hides usage in place");
+    await click('[data-action="toggle-usage"]');
+    assert(
+      !el("#chat-status").hidden &&
+        !!el(".compose-foot .model-control .lucide-zap"),
+      "Context button restores the strip and Fast shows a lightning bolt",
+    );
+    await call("qa_capture", { name: "ultra-composer" });
+    await click("#composer .model-control");
+    await click('[data-model="fixture-compact"]');
+    assert(
+      el(".composer-box").dataset.ultra === "false" &&
+        getComputedStyle(el(".composer-box")).backgroundImage === "none",
+      "Switching away from Ultra removes the colored border",
+    );
+    await click('#brand [data-action="search"]');
+    text(el("#query"), quickRoot.branch);
+    await click('#results [data-root="' + quickRoot.id + '"]');
+    await until(
+      () =>
+        el("#composer .model-control")?.textContent.includes("fixture-compact"),
+      "Quick switch by branch opens the matching checkout",
     );
     await call("setting", { key: "branch_prefix", value: "personal/" });
     await call("repo_pref", {
@@ -858,7 +1364,7 @@
       el('[name="base"]').value === "main" && !el('[name="branch"]').value,
       "The repository base override applies while branch naming stays automatic",
     );
-    await choice('[name="repo"]', r.id);
+    await pickRepo(r.id);
     await until(
       () => !el(".base-trigger").disabled,
       "Load repository without a guide",
@@ -867,8 +1373,8 @@
       !el('[name="name"]').value && !el('[name="branch"]').value,
       "Changing repositories preserves both empty name overrides",
     );
-    await choice('[name="repo"]', secondRepo.id);
-    await chooseAgent("claude");
+    await pickRepo(secondRepo.id);
+    await pickAgent("claude");
     const retryText = "保留第一則訊息";
     text(el('[name="draft"]'), retryText);
     await click("#dialog [type=submit]");
@@ -884,7 +1390,11 @@
           chat: (await call("state")).chats.find((c) => c.provider === "claude")
             .id,
         })
-      ).length && !el("#dialog").open,
+      ).length &&
+        !el("#dialog").open &&
+        el(srcFolder) &&
+        el("#dock-mount .xterm") &&
+        activeTerminalTab()?.textContent === "Terminal",
       "A failed agent launch leaves the first prompt editable in its created workspace",
     );
     await click(
@@ -892,6 +1402,52 @@
         state.roots[0].space +
         '"]',
     );
+    assert(
+      activeTerminalTab()?.dataset.id === firstShell &&
+        (await call("term_list")).filter(
+          (t) => t.root === root && t.name === "Terminal",
+        ).length === 1,
+      "Returning to the first checkout reuses its original shell",
+    );
+    const otherWorkspace = "#sidebar-workspace-" + quickRoot.id + " .space-row";
+    const otherMenu = await sidebarContext(otherWorkspace);
+    assert(
+      otherMenu.querySelector('[data-action="rename-space"]').dataset.space ===
+        quickRoot.space &&
+        otherMenu.querySelector('[data-action="reveal"]').dataset.root ===
+          quickRoot.id,
+      "Workspace right-click binds commands to the row's workspace and checkout",
+    );
+    await call("qa_capture", { name: "sidebar-workspace-menu" });
+    await click('#action-menu [data-action="rename-space"]');
+    text(el('#dialog input[name="value"]'), "Background workspace");
+    await click("#dialog [type=submit]");
+    await until(
+      () => el(otherWorkspace)?.textContent.trim() === "Background workspace",
+      "Rename an unselected workspace using its own menu",
+    );
+    assert(
+      el("#workspaces .space-row.selected").dataset.id === state.roots[0].space,
+      "Editing another workspace keeps the current checkout selected",
+    );
+    await sidebarContext(projectRow + " .repo-name");
+    assert(
+      el('#action-menu [data-action="project-remove"]').disabled,
+      "Projects with workspaces cannot be removed",
+    );
+    keydown(document.activeElement, "Escape");
+    await action("workspace-menu");
+    assert(
+      el('#action-menu [data-action="checkpoints"]') &&
+        el(".workspace-title").getAttribute("aria-expanded") === "true",
+      "The workspace title opens the current workspace menu and history",
+    );
+    await click('#action-menu [data-action="checkpoints"]');
+    await until(
+      () => el("#dialog[open] #dialog-title")?.textContent === "Checkpoints",
+      "Open workspace history from the title menu",
+    );
+    await click('#dialog [data-action="dismiss"]');
     await action("workspace-menu");
     await action("attach-repo");
     await until(
@@ -922,6 +1478,24 @@
         () => projects.getBoundingClientRect().height,
         verb + " My workspaces",
       );
+    const firstToggle = "#disclosure-" + r.id;
+    const firstCheckouts = el("#checkout-list-" + r.id);
+    for (const verb of ["Collapse", "Expand"]) {
+      checkSizeTransition(
+        firstToggle,
+        firstCheckouts,
+        "grid-template-rows",
+        () => firstCheckouts.getBoundingClientRect().height,
+        verb + " individual project",
+      );
+      assert(
+        firstCheckouts.inert === (verb === "Collapse") &&
+          el(firstToggle).getAttribute("aria-expanded") ===
+            String(!firstCheckouts.inert),
+        verb +
+          " keeps the same checkout group with matching accessibility state",
+      );
+    }
     checkPaneTransitions();
     const paste = new DataTransfer();
     paste.setData("text/plain", "A".repeat(5001));
@@ -988,10 +1562,10 @@
       "One activity group shows the public progress message and the real running command",
     );
     const timerText = running.querySelector(".run-clock time").textContent;
-    await until(
-      () => el(".run-clock time")?.textContent !== timerText,
-      "Visible elapsed time advances without a CLI event",
-    );
+    await until(() => {
+      const timer = el(".run-clock time");
+      return timer && timer.textContent !== timerText;
+    }, "Visible elapsed time advances without a CLI event");
     const animated = document.documentElement.dataset.motion === "on";
     assert(
       (getComputedStyle(el(".run-spinner circle")).animationName ===
@@ -1007,6 +1581,7 @@
         history().querySelector(".file-detail").title === "src/navigation.ts",
       "Expanded history identifies the edited file and its type",
     );
+    await call("qa_release_activity");
     await until(
       async () =>
         (await call("history", { chat })).filter((m) => m.role === "assistant")
@@ -1051,10 +1626,23 @@
       "Attach a review to a real diff line",
     );
     await click('[data-action="panel"][data-id="files"]');
-    await until(() => el("#file-filter"), "File search");
+    await focusWindow();
+    await click('#inspect-tabs [data-action="toggle-file-search"]');
+    assert(
+      !el("#file-filter").hidden &&
+        document.activeElement === el("#file-filter") &&
+        Math.abs(
+          el("#inspect-tabs").getBoundingClientRect().height -
+            inspectorBar.height,
+        ) < 1,
+      "File search opens inline and receives keyboard focus",
+    );
     text(el("#file-filter"), "navigation");
     await until(
-      () => el('[data-action="file"][data-path="src/navigation.ts"]'),
+      () =>
+        el(
+          '[data-action="file"][data-path="src/navigation.ts"] use[href="./file-icons.svg#typescript"]',
+        ),
       "Filter repository files",
     );
     el("#file-filter").focus();
@@ -1079,6 +1667,23 @@
     assert(
       el(".file-code").textContent.includes("activeWorkspace"),
       "Read changed file",
+    );
+    el("#file-filter").focus();
+    el("#file-filter").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await until(
+      () => el(srcFolder) && el("#file-filter").hidden,
+      "Restore the unfiltered file tree",
+    );
+    assert(
+      el("#file-filter").value === "" &&
+        document.activeElement?.dataset.action === "toggle-file-search",
+      "Escape clears the file search and returns focus to its toolbar button",
     );
     await action("edit-file");
     const original = el("[name=text]").value;
@@ -1151,8 +1756,17 @@
     await click('[data-action="panel"][data-id="changes"]');
     await action("term-menu");
     await action("shell");
-    await until(() => el(".xterm"), "Lazy terminal");
-    const terminal = (await call("term_list"))[0];
+    await until(
+      () => el(".xterm") && activeTerminalTab()?.dataset.id !== firstShell,
+      "Open another shell",
+    );
+    const terminal = (await call("term_list")).find(
+      (t) => t.id === activeTerminalTab()?.dataset.id && t.root === root,
+    );
+    assert(
+      terminal?.name === "Terminal" && terminal.id !== firstShell,
+      "The plus menu still opens an independent shell",
+    );
     await call("term_input", {
       id: terminal.id,
       text: "printf 'terminal-%s\\n' ok\n",
@@ -1166,6 +1780,8 @@
     );
     assert(true, "Round trip through a real interactive PTY");
     await click('[data-action="panel"][data-id="files"]');
+    if (el(srcFolder)?.getAttribute("aria-expanded") === "false")
+      await click(srcFolder);
     await click('[data-action="file"][data-path="src/navigation.ts"]');
     await action("wide");
     await until(() => el("#wide-mount .xterm"), "Expand a running terminal");
@@ -1213,7 +1829,19 @@
     await action("term-close");
     await click("#dialog [type=submit]");
     const before = await call("term_list");
-    assert(before.length === 0, "Close terminal and release child");
+    assert(
+      !before.some((t) => t.id === terminal.id || t.id === ssh.id) &&
+        activeTerminalTab()?.dataset.id === firstShell,
+      "Closing extra terminals releases their children and returns to the workspace shell",
+    );
+    await action("term-close");
+    await click("#dialog [type=submit]");
+    await until(() => !el("#dialog").open, "Finish closing the last shell");
+    assert(
+      !(await call("term_list")).some((t) => t.root === root) &&
+        !el("#dock-mount .xterm"),
+      "Closing the last shell leaves it closed",
+    );
     const archiveData = {
       space: state.roots.find((r) => r.id === root).space,
       field: "archived",
@@ -1240,6 +1868,7 @@
       () => el(closeRow)?.dataset.local === "true",
       "Sidebar marks unpublished work",
     );
+    await focusWindow();
     el(closeRow).focus();
     await until(() => {
       const close = el(closeRow);
@@ -1274,7 +1903,7 @@
       "Cancelling close keeps untracked files",
     );
     await click(closeRow);
-    await click(".pr-review");
+    await click("#dialog[open] .pr-review:enabled");
     await until(() => el(".pr-target"), "Review pull request destination");
     assert(
       el(".pr-target").textContent.includes("other-owner/fixture") &&
@@ -1394,7 +2023,7 @@
     const pickFolder = (s) =>
       click('.picker-list [data-pick="folder"][data-value="' + s + '"]');
     async function remotePicker() {
-      await click('.workspace-heading [data-action="add-project"]');
+      await addProjectFromSidebar();
       await choice("#picker-location", "remote");
       await until(
         () => el('[data-pick="host"][data-value="fixture"]'),
@@ -1425,25 +2054,8 @@
       () => el("#picker-auth .xterm-helper-textarea"),
       "OpenSSH host-key confirmation in the picker",
     );
-    const clipboard = new DataTransfer();
-    clipboard.setData("text/plain", "yes");
     const authInput = el("#picker-auth .xterm-helper-textarea");
-    authInput.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData: clipboard,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    authInput.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        code: "Enter",
-        keyCode: 13,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    await enterTerminalLine(authInput, "yes");
     await until(
       () => el("#picker-name"),
       "Browse after interactive host-key verification",
@@ -1497,6 +2109,23 @@
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
     await click('[data-action="remote-dir"][data-path="src"]');
+    assert(
+      el("#chat-tabs").hidden && el("#file-filter").hidden,
+      "SSH workspaces show the file tree without an empty chat row or search field",
+    );
+    await click('#inspect-tabs [data-action="toggle-file-search"]');
+    text(el("#file-filter"), "workspace.ts");
+    await until(
+      () =>
+        !el('[data-action="remote-file"][data-path="README.md"]') &&
+        el('[data-action="remote-file"][data-path="src/workspace.ts"]'),
+      "Filter expanded SSH folders inline",
+    );
+    await click('#inspect-tabs [data-action="toggle-file-search"]');
+    await until(
+      () => el('[data-action="remote-file"][data-path="README.md"]'),
+      "Closing remote search restores its tree",
+    );
     await click('[data-action="remote-file"][data-path="src/workspace.ts"]');
     await until(
       () => el(".file-code")?.textContent.includes("resolveWorkspace"),
@@ -1526,9 +2155,10 @@
         '"]',
     );
     await until(() => el("#prompt"), "Return to local project");
+    await click('[data-action="panel"][data-id="changes"]');
     await until(
       () => el('[data-action="diff"][data-path="src/navigation.ts"]'),
-      "Changes inspector restored",
+      "Inspect the local changes after returning from SSH",
     );
     await call("qa_capture", { name: "local-workspace" });
     const pasteImage = new DataTransfer();
@@ -1657,7 +2287,17 @@
       async () => (await call("active")).includes(chat),
       "Command-Enter sends",
     );
+    assert(
+      !!el('[data-action="stop"]') &&
+        el('.compose-foot [data-action="send"]').hidden,
+      "Running without a follow-up shows the stop control",
+    );
     text(el("#prompt"), "Queued follow-up");
+    assert(
+      !el('.compose-foot [data-action="send"]').hidden &&
+        !el('[data-action="stop"]').hidden,
+      "Appending a draft reveals a separate send arrow beside stop",
+    );
     await action("send");
     await until(
       async () =>
@@ -1683,7 +2323,7 @@
       "Start interruptible turn",
     );
     text(el("#prompt"), "Interrupt follow-up");
-    await action("send");
+    keydown(el("#prompt"), "Enter", { metaKey: true });
     await until(
       async () =>
         (await call("history", { chat })).filter(
@@ -1693,7 +2333,7 @@
     );
     assert(
       true,
-      "Interrupt mode stops the held CLI turn and sends the follow-up",
+      "Interrupt keyboard mode stops the held CLI turn and sends the follow-up",
     );
     async function toolTurn(prompt, reply) {
       await until(
@@ -1762,6 +2402,105 @@
       true,
       "Plan chat advertises only read-only tools and rejects direct run and capture calls",
     );
+    await action("newchat");
+    await pickAgent("cursor");
+    await click("#dialog .model-control");
+    text(el("#model-picker input"), "custom-test-model");
+    keydown(el("#model-picker input"), "Enter");
+    await click("#dialog [type=submit]");
+    await until(
+      () =>
+        el("#composer .model-control")?.textContent.includes(
+          "custom-test-model",
+        ),
+      "New chat opens with its custom model ID",
+    );
+    await until(
+      () => document.activeElement === el("#prompt"),
+      "New chat returns focus to its message field",
+    );
+    const newChat = (await call("state")).chats.find(
+      (c) => c.model === "custom-test-model",
+    );
+    assert(
+      newChat?.root === root &&
+        !(await call("history", { chat: newChat.id })).length,
+      "Selecting a model starts an empty chat on the right checkout",
+    );
+    await click('#nav [data-action="create"]');
+    const importDraft = el('[name="draft"]');
+    text(importDraft, "Keep task across project import");
+    const addFromDraft = async (action) => {
+      await click(".project-trigger");
+      await click(".add-repository");
+      await until(
+        () => el("#project-picker").open,
+        "Project sources overlay the draft",
+      );
+      await click('[data-pick="' + action + '"]');
+    };
+    await addFromDraft("github");
+    await until(
+      () => el('[data-pick="clone"][data-value="fixture-owner/imported"]'),
+      "Browse the signed-in account repository list",
+    );
+    await click('[data-pick="clone"][data-value="fixture-owner/imported"]');
+    await until(
+      () =>
+        !el("#project-picker").open &&
+        el(".project-trigger").textContent.includes("imported"),
+      "GitHub clone selects the imported local project",
+    );
+    const importedId = el('[name="repo"]').value;
+    await addFromDraft("link");
+    text(
+      el(".project-entry input"),
+      "https://github.com/fixture-owner/imported.git",
+    );
+    await click(".project-entry button");
+    await until(
+      () => !el("#project-picker").open,
+      "Pasted URL resolves to the same import",
+    );
+    assert(
+      el('[name="repo"]').value === importedId &&
+        importDraft.value === "Keep task across project import",
+      "Import is idempotent and preserves the draft",
+    );
+    await addFromDraft("quick");
+    text(el(".project-entry input"), "Scratch project");
+    await click(".project-entry button");
+    await until(
+      () =>
+        !el("#project-picker").open &&
+        el(".project-trigger").textContent.includes("Scratch project"),
+      "Quick start registers a new project",
+    );
+    await until(
+      () => el('[name="base"]').value === "main",
+      "Quick start has a committed main branch",
+    );
+    const newProject = (await call("state")).repos.find(
+      (p) => p.id === el('[name="repo"]').value,
+    );
+    await action("dismiss");
+    await sidebarContext("#project-row-" + newProject.id + " .repo-name");
+    await click('#action-menu [data-action="project-remove"]');
+    assert(
+      (await call("state")).repos.some((p) => p.id === newProject.id) &&
+        el("#dialog").textContent.includes(newProject.path),
+      "Removal asks for confirmation and identifies the source folder",
+    );
+    await click('#dialog [type="submit"]');
+    await until(
+      () => !el("#project-row-" + newProject.id),
+      "Remove an unused project registration",
+    );
+    const reopened = await call("repo_add", { path: newProject.path });
+    assert(
+      reopened.base === "main" && reopened.id !== newProject.id,
+      "The removed project's repository stays on disk and can be added again",
+    );
     const chatTitle = "A long model name " + "configuration-".repeat(12);
     await call("setting", { key: "model_codex", value: chatTitle });
     const otherChats = [];
@@ -1818,6 +2557,29 @@
         el("#dialog").scrollWidth === el("#dialog").clientWidth,
       "The creation footer stays on screen with the branch search open at 160% zoom",
     );
+    keydown(el(".branch-search input"), "Escape");
+    for (const [trigger, picker] of [
+      [".project-trigger", "#repo-picker"],
+      ["#dialog .model-control", "#model-picker"],
+    ]) {
+      await click(trigger);
+      const search = el(picker + " input"),
+        bounds = el(picker).getBoundingClientRect(),
+        box = search.getBoundingClientRect();
+      assert(
+        bounds.top >= 0 &&
+          bounds.bottom <= innerHeight &&
+          bounds.left >= 0 &&
+          bounds.right <= innerWidth &&
+          document.elementFromPoint(
+            box.left + box.width / 2,
+            box.top + box.height / 2,
+          ) === search,
+        picker +
+          " stays inside the viewport and receives pointer input at 160% zoom",
+      );
+      keydown(search, "Escape");
+    }
     await action("dismiss");
     await click('[data-action="switch-chat"][data-id="' + chat + '"]');
     await call("setting", { key: "model_codex", value: "" });

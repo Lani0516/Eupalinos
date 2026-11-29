@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
+import { fileIcon } from "../ui/file-icons.js";
 
 test("the initial UI excludes terminal and Markdown engines", async () => {
   const files = await readdir("dist");
@@ -39,5 +40,22 @@ test("every in-app dropdown uses the themed list", async () => {
       /<select(?:\s|>)|createElement\(\s*["']select["']/i,
       name,
     );
+  }
+});
+
+test("file type icons resolve to local SVG symbols in the build", async () => {
+  const sprite = await readFile("dist/file-icons.svg", "utf8");
+  for (const [path, type] of [
+    ["dist/chunk.mjs", "javascript"],
+    ["src/index.d.TS", "typescript"],
+    ["src/view.tsx", "react"],
+    ["public/icon.SVG", "image"],
+    ["index.html", "html"],
+    ["nested/.gitignore", "git"],
+    ["nested/.env.local", "config"],
+    ["nested/package.json", "npm"],
+  ]) {
+    assert.ok(fileIcon(path).includes(`href="./file-icons.svg#${type}"`), path);
+    assert.ok(sprite.includes(`<symbol id="${type}"`), type);
   }
 });

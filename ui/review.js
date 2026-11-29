@@ -1,6 +1,7 @@
-import { choiceField } from "./choice-field.js";
 import { L, t } from "./locale.js";
 import { $, button, call, esc, icon, row } from "./common.js";
+import { fileIcon } from "./file-icons.js";
+import { loadTree, treeRows } from "./file-tree.js";
 export function fileRows(items, action, status = false, selectedPath) {
   return items
     .map((item) => {
@@ -8,19 +9,73 @@ export function fileRows(items, action, status = false, selectedPath) {
       const slash = path.lastIndexOf("/");
       const tag = status ? item.status.trim() : "";
       const selected = selectedPath === path;
-      return `<button class="inspect-line${selected ? " active-row" : ""}"${selected ? ' aria-current="true"' : ""} data-action="${action}" data-path="${esc(path)}" title="${esc(path)}">${icon(status ? "FileDiff" : "File", 14)}<span><span class="file-path">${esc(path.slice(0, slash + 1))}</span>${esc(path.slice(slash + 1))}</span>${tag ? `<b class="tag ${tag.includes("D") ? "removed" : ""}">${esc(tag)}</b>` : ""}</button>`;
+      return `<button class="inspect-line${selected ? " active-row" : ""}"${selected ? ' aria-current="true"' : ""} data-action="${action}" data-path="${esc(path)}" title="${esc(path)}">${fileIcon(path, status ? "FileDiff" : "File")}<span><span class="file-path">${esc(path.slice(0, slash + 1))}</span>${esc(path.slice(slash + 1))}</span>${tag ? `<b class="tag ${tag.includes("D") ? "removed" : ""}">${esc(tag)}</b>` : ""}</button>`;
     })
     .join("");
 }
-const empty = (glyph, text) =>
+export const empty = (glyph, text) =>
   `<div class="side-empty">${icon(glyph, 21)}<span>${esc(t(text))}</span></div>`;
+export function inspectorTabs(s) {
+  const bar = $("#inspect-tabs");
+  bar.hidden = Boolean(s.space?.archived);
+  if (bar.hidden) return;
+  const remote = s.root?.kind === "ssh";
+  const canSearch = s.root && s.panel === "files" && (!remote || s.connected);
+  const searching = Boolean(canSearch && s.tree.searchOpen);
+  const panels = $("#inspect-panels");
+  panels.hidden = searching;
+  const tabs = [
+    ["files", "All files"],
+    ["changes", "Changes"],
+  ];
+  if (!remote) tabs.push(["checks", "Checks"]);
+  panels.innerHTML = tabs
+    .map(([id, label]) => {
+      const path =
+        id === "files" && s.root ? ` title="${esc(s.root.path)}"` : "";
+      const count =
+        !remote && id === "changes" && s.changes?.items.length
+          ? `<small>${s.changes.items.length}</small>`
+          : "";
+      return `<button class="pane-tab ${s.panel === id ? "on" : ""}" data-action="panel" data-id="${id}"${path}>${t(label)}${count}</button>`;
+    })
+    .join("");
+  const hint = t(remote ? "Filter expanded folders…" : "Find file…");
+  const input = $("#file-filter");
+  input.hidden = !searching;
+  input.placeholder = hint;
+  input.setAttribute("aria-label", hint);
+  if (input.value !== s.tree.filter) input.value = s.tree.filter;
+  const actions = $("#inspect-actions");
+  const focused =
+    actions.contains(document.activeElement) &&
+    document.activeElement.dataset.action;
+  actions.innerHTML =
+    (canSearch
+      ? button(
+          "toggle-file-search",
+          searching ? "X" : "Search",
+          searching ? L("Close file search", "關閉檔案搜尋") : hint,
+          `aria-controls="file-filter" aria-expanded="${searching}"`,
+        )
+      : "") +
+    button(
+      "refresh",
+      "RefreshCw",
+      remote ? "Refresh remote files" : "Refresh workspace files",
+    );
+  if (focused)
+    actions
+      .querySelector(`[data-action="${focused}"]`)
+      ?.focus({ preventScroll: true });
+}
 let epoch = 0;
 export async function inspector(s) {
   const token = ++epoch,
     root = s.root?.id;
+  inspectorTabs(s);
   if (s.space?.archived) {
     $("#githead").textContent = s.root?.branch || t("Source control");
-    $("#inspect-tabs").innerHTML = "";
     $("#inspect-content").innerHTML = empty(
       "Archive",
       L(
@@ -31,18 +86,7 @@ export async function inspector(s) {
     return;
   }
   $("#githead").innerHTML =
-    `<span class="branch-label">${icon("GitBranch", 15)}${esc(s.root?.branch || t("Source control"))}</span>${root ? button("gitmenu", "Ellipsis", "Git actions") : ""}`;
-  $("#inspect-tabs").innerHTML =
-    [
-      ["files", "All files"],
-      ["changes", "Changes"],
-      ["checks", "Checks"],
-    ]
-      .map(
-        ([id, title]) =>
-          `<button class="pane-tab ${s.panel === id ? "on" : ""}" data-action="panel" data-id="${id}">${t(title)}${id === "changes" && s.changes?.items.length ? `<small>${s.changes.items.length}</small>` : ""}</button>`,
-      )
-      .join("") + button("refresh", "RefreshCw", "Refresh workspace files");
+    `<span class="branch-label">${icon("GitBranch", 15)}${esc(s.root?.branch || t("Source control"))}</span>${root ? button("gitmenu", "Ellipsis", "Git actions", 'aria-haspopup="menu" aria-expanded="false"') : ""}`;
   const el = $("#inspect-content");
   if (!root) {
     el.innerHTML = empty("FolderGit2", "Open a workspace to see its files");
@@ -63,41 +107,36 @@ export async function inspector(s) {
         '<div class="hint">Showing the first changes.</div>',
       );
   } else if (s.panel === "files") {
-    if (el.dataset.filesRoot !== root || !el.querySelector("#file-filter")) {
-      el.innerHTML =
-        '<input id="file-filter" class="filter-input"><div id="file-results"></div>';
+    const tree = s.tree;
+    if (el.dataset.filesRoot !== root || !el.querySelector("#file-results")) {
+      el.innerHTML = '<div id="file-results"></div>';
       el.dataset.filesRoot = root;
     }
-    const input = $("#file-filter"),
-      results = $("#file-results");
-    input.placeholder = t("Find file…");
-    input.setAttribute("aria-label", t("Filter files"));
-    let revision = 0;
-    if (input.value !== (s.fileQuery || "")) input.value = s.fileQuery || "";
-    const current = (rev) =>
-      token === epoch && rev === revision && s.root?.id === root;
-    const load = async () => {
-      const rev = ++revision;
-      s.fileQuery = input.value;
-      try {
-        const result = await call("files", { root, query: input.value });
-        if (!current(rev)) return;
-        const selected =
-          s.screen === "file" && s.file?.kind === "file"
-            ? s.file.path
-            : undefined;
+    const results = $("#file-results");
+    const current = () =>
+      token === epoch && s.tree === tree && s.root?.id === root;
+    const selected =
+      s.screen === "file" && s.file?.kind === "file" ? s.file.path : undefined;
+    try {
+      if (!tree.filter) {
+        await loadTree(tree, root, "list_directory", current);
+        if (!current()) return;
+        results.setAttribute("role", "tree");
+        results.innerHTML = treeRows(tree, selected);
+      } else {
+        const result = await call("files", { root, query: tree.filter });
+        if (!current()) return;
+        results.removeAttribute("role");
         results.innerHTML =
           (fileRows(result.items, "file", false, selected) ||
             empty("Search", "No matching files")) +
           (result.truncated
             ? '<div class="hint">Type to narrow the results.</div>'
             : "");
-      } catch (error) {
-        if (current(rev)) results.textContent = String(error);
       }
-    };
-    input.oninput = load;
-    await load();
+    } catch (error) {
+      if (current()) results.textContent = String(error);
+    }
   } else {
     const [notes, artifacts] = await Promise.all([
       call("notes", { root }),
@@ -133,82 +172,4 @@ export async function inspector(s) {
         : "") +
       (s.root?.repo ? row("github-items", "Github", t("Issues & PRs")) : "");
   }
-}
-const color = (l) =>
-  l.startsWith("@@")
-    ? "hunk"
-    : l.startsWith("+")
-      ? "add"
-      : l.startsWith("-")
-        ? "del"
-        : "";
-export function lines(text, isDiff = false, readOnly = false, page = 0) {
-  let line = 0,
-    oldLine = 0;
-  return text
-    .split("\n")
-    .slice(0, (page + 1) * 250)
-    .map((l, i) => {
-      let display = i + 1,
-        side = "new";
-      if (isDiff) {
-        const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
-        if (h) {
-          oldLine = Number(h[1]);
-          line = Number(h[2]);
-          display = "";
-        } else if (l.startsWith("+++") || l.startsWith("---")) display = "";
-        else if (l.startsWith("+")) display = line++;
-        else if (l.startsWith("-")) {
-          display = oldLine++;
-          side = "old";
-        } else if (l.startsWith(" ")) {
-          display = line++;
-          oldLine++;
-        } else display = "";
-      }
-      if (i < page * 250) return "";
-      const control =
-        display !== "" && !readOnly
-          ? `<button class="num" title="Add review comment" data-action="comment" data-side="${side}" data-line="${display}">${display}</button>`
-          : `<span class="num">${display}</span>`;
-      return `<div class="code-line ${isDiff ? color(l) : ""}">${control}<span>${esc(l)}</span></div>`;
-    })
-    .join("");
-}
-export async function fileView(s, v, tokenValid) {
-  const data =
-    v.kind === "snapshot"
-      ? await call("checkpoint_diff", { root: s.root.id, id: v.id })
-      : await call(v.kind, {
-          root: s.root.id,
-          path: v.path,
-          scope: v.scope || "branch",
-          commit: v.commit,
-        });
-  if (!tokenValid()) return;
-  const isRemote = v.kind.startsWith("remote_");
-  const isDiff = !(v.kind === "file" || v.kind === "remote_file");
-  let scopes = "";
-  if (v.kind === "diff") {
-    scopes = choiceField({
-      id: "diff-scope",
-      label: L("Diff scope", "差異範圍"),
-      value: v.scope || "branch",
-      items: [
-        ["branch", t("Branch changes")],
-        ["working", t("Working tree")],
-        ["staged", t("Staged")],
-        ...(v.commit ? [["commit", t("Selected commit")]] : []),
-      ],
-    });
-  }
-  const pages = Math.ceil((data.text || "").split("\n").length / 250);
-  const page = Math.min(v.page || 0, Math.max(0, pages - 1));
-  const paging =
-    pages > 1
-      ? `<span class="micro">${page + 1} / ${pages}</span>${button("page-prev", "ArrowLeft", "Previous page", page ? "" : "disabled")}${button("page-next", "ArrowRight", "Next page", page + 1 < pages ? "" : "disabled")}`
-      : "";
-  $("#view").innerHTML =
-    `<div class="fhead">${button("chat", "ArrowLeft", "Return to chat")}<strong>${esc(v.path || "Checkpoint diff")}</strong><span class="spacer"></span>${paging}${scopes}${v.kind === "file" && !data.binary && !data.truncated ? button("edit-file", "Pencil", "Edit file") : ""}${v.path && !isRemote ? button("reveal", "ExternalLink", "Reveal file in Finder") : ""}</div>${data.binary ? empty("File", "Binary file") : data.text ? `<div class="file-code">${lines(data.text, isDiff, isRemote || v.kind === "snapshot", page)}</div>` : empty("FileDiff", "No changes in this view")}${data.truncated ? '<p class="hint">Preview limited to 256 KiB.</p>' : ""}`;
 }

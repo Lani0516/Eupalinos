@@ -23,7 +23,7 @@ import {
   bindModelField,
   modelField,
   newChoice,
-  modelCaption,
+  paintModelChoice,
   effortName,
   optionSummary,
   optionsFor,
@@ -324,16 +324,23 @@ export function openModelPicker({
     if (busy) return;
     busy = true;
     try {
+      if (keepOpen && current.provider !== next.provider) {
+        // A retired saved model must still leave this provider's catalog browsable.
+        current = next;
+        items = [];
+        page = "models";
+        draw();
+        await fetchModels();
+        if (panel.open && !error) await change(current);
+        return;
+      }
       next = await liveChoice(state.settings, next, rootId);
       await change(next);
-      const changedProvider = current.provider !== next.provider;
       current = next;
       if (!panel.open) return;
       if (!keepOpen) return close();
       page = "models";
-      if (changedProvider) items = [];
       draw();
-      if (changedProvider) await fetchModels();
     } catch (e) {
       const problem =
         panel.querySelector("[role=alert]") ||
@@ -551,7 +558,8 @@ export function openChatPicker(state, manage, terminal) {
       await call("chat_model", { chat: chat.id, options: next });
       const saved = state.chats.find((c) => c.id === chat.id);
       if (saved) Object.assign(saved, next);
-      if (anchor()) anchor().innerHTML = modelCaption(next);
+      const button = anchor();
+      if (button) paintModelChoice(button, next);
     },
     returnFocus: () => anchor() && $("#prompt"),
     manage,

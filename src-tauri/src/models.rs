@@ -31,15 +31,12 @@ impl Options {
             return Err("Invalid model ID".into());
         }
         if !options.effort.is_empty()
-            && (!matches!(provider, "codex" | "claude") || !effort_token(&options.effort))
+            && (!matches!(provider, "codex" | "claude") || !option_token(&options.effort))
         {
             return Err("Unsupported reasoning effort for this agent".into());
         }
         let valid_speed = match provider {
-            "codex" => matches!(
-                options.speed.as_str(),
-                "" | "standard" | "fast" | "ultrafast"
-            ),
+            "codex" => options.speed.is_empty() || option_token(&options.speed),
             "claude" => matches!(options.speed.as_str(), "" | "standard" | "fast"),
             _ => options.speed.is_empty(),
         };
@@ -58,7 +55,7 @@ fn valid_id(s: &str) -> bool {
 }
 // Values travel in argv and a quoted TOML override. Membership is checked against
 // the chosen model at launch; new provider-defined tokens need no application release.
-fn effort_token(value: &str) -> bool {
+fn option_token(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && value.as_bytes()[0].is_ascii_alphanumeric()
@@ -66,9 +63,9 @@ fn effort_token(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
-fn effort_list<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
+fn option_list<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut out = Vec::new();
-    for e in values.filter(|v| effort_token(v)) {
+    for e in values.filter(|v| option_token(v)) {
         if !out.iter().any(|v| v == e) {
             out.push(e.to_owned());
         }
@@ -176,7 +173,7 @@ fn codex_model(row: &Value) -> Option<Model> {
     if row["hidden"] == true {
         return None;
     }
-    let efforts = effort_list(
+    let efforts = option_list(
         row["supportedReasoningEfforts"]
             .as_array()
             .into_iter()
@@ -193,13 +190,13 @@ fn codex_model(row: &Value) -> Option<Model> {
             .filter_map(Value::as_str)
             .collect(),
     };
-    let mut speeds = vec!["standard".into()];
-    if tiers.contains(&"priority") || tiers.contains(&"fast") {
-        speeds.push("fast".into());
-    }
-    if tiers.contains(&"ultrafast") {
-        speeds.push("ultrafast".into());
-    }
+    let speeds = option_list(
+        std::iter::once("standard").chain(tiers.into_iter().map(|tier| match tier {
+            "default" => "standard",
+            "priority" => "fast",
+            other => other,
+        })),
+    );
     Some(Model {
         id: id.into(),
         label: row["displayName"].as_str().unwrap_or(id).into(),
@@ -256,7 +253,7 @@ fn claude_models(init: &Value, selected: Option<&str>) -> Vec<Model> {
         let efforts = if row["supportsEffort"] == false {
             vec![]
         } else {
-            effort_list(
+            option_list(
                 row["supportedEffortLevels"]
                     .as_array()
                     .into_iter()
@@ -403,9 +400,9 @@ mod tests {
             codex_model(&row).unwrap().speeds,
             ["standard", "fast", "ultrafast"]
         );
-        row["serviceTiers"] = json!([{"id":"priority"}]);
+        row["serviceTiers"] = json!([{"id":"default"},{"id":"priority"},{"id":"flex"},{"id":"fast"},{"id":"bad tier"}]);
         let model = codex_model(&row).unwrap();
-        assert_eq!(model.speeds, ["standard", "fast"]);
+        assert_eq!(model.speeds, ["standard", "fast", "flex"]);
         assert_eq!(model.efforts, ["ultra", "future-level"]);
         row["serviceTiers"] = json!([]);
         assert_eq!(codex_model(&row).unwrap().speeds, ["standard"]);
@@ -488,7 +485,12 @@ mod tests {
             resolve(&mut o, &list).unwrap();
             println!("{provider} recommendation: {} {}", o.model, o.effort);
             for model in list {
-                println!("{}: {}", model.id, model.efforts.join(", "));
+                println!(
+                    "{}: {} | {}",
+                    model.id,
+                    model.efforts.join(", "),
+                    model.speeds.join(", ")
+                );
             }
         }
     }

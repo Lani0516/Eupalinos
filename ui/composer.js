@@ -87,7 +87,17 @@ export async function queryUsage(chat) {
   const data = await call("usage", { chat });
   totals.set(chat, data);
   const slot = $("#chat-status");
-  if (slot?.dataset.chat === chat) slot.innerHTML = strip(chat);
+  if (slot?.dataset.chat === chat) {
+    slot.innerHTML = strip(chat) || esc(slot.dataset.empty);
+    const ratio =
+      data.last?.context_max > 0
+        ? Math.min(
+            1,
+            Math.max(0, data.last.context_used / data.last.context_max),
+          )
+        : 0;
+    slot.parentElement.style.setProperty("--context-fill", ratio * 100 + "%");
+  }
 }
 function strip(chat) {
   const data = totals.get(chat);
@@ -97,7 +107,12 @@ function strip(chat) {
   if (last.context_used != null && last.context_max > 0)
     fields.push([
       L("Context", "上下文"),
-      Math.round((100 * last.context_used) / last.context_max) + "%",
+      number(last.context_used) +
+        " / " +
+        number(last.context_max) +
+        " · " +
+        Math.round((100 * last.context_used) / last.context_max) +
+        "%",
       number(last.context_used) + " / " + number(last.context_max),
     ]);
   if (u.input != null || u.output != null || u.cost != null) {
@@ -230,26 +245,29 @@ export function drawComposer(s, act, refresh, provider) {
   const running = s.active.includes(chat),
     clips = files(chat),
     queued = queueCount(chat),
-    model = modelCaption({
+    choice = {
       provider: s.chat.provider,
       ...optionsFor(s.settings, s.chat.provider, s.chat),
-    });
+    };
   const attachments = el.querySelector(".attachments");
   const expanded =
     attachments?.dataset.chat === chat &&
     attachments
       .querySelector(".more-attachments")
       ?.getAttribute("aria-expanded") === "true";
-  const sendLabel = running
-    ? s.settings.followup === "interrupt"
-      ? L("Interrupt & send", "中斷並傳送")
-      : L("Queue", "排入佇列")
-    : t("Send");
   const sendKey = s.settings.send_key === "command" ? "⌘ ↵" : "↵";
-  el.innerHTML = `${s.settings.usage_strip !== "off" ? `<div class="status-strip" id="chat-status" data-chat="${chat}">${strip(chat)}</div>` : ""}<div class="composer-box"><textarea id="prompt" aria-label="${t("Message")}" placeholder="${L("Message " + provider + "…", "傳訊息給 " + provider + "⋯")}"></textarea>
+  const usageOpen = s.settings.usage_strip !== "off";
+  const usageLabel = usageOpen
+    ? L("Hide context usage", "隱藏上下文用量")
+    : L("Show context usage", "顯示上下文用量");
+  const noUsage =
+    s.settings.usage_strip === "on"
+      ? L("Waiting for CLI usage…", "等待 CLI 回報用量⋯")
+      : "";
+  el.innerHTML = `<div class="status-strip" id="chat-status" data-chat="${chat}" data-empty="${esc(noUsage)}" ${usageOpen ? "" : "hidden"}>${strip(chat) || esc(noUsage)}</div><div class="composer-box" data-ultra="${choice.effort === "ultra"}"><textarea id="prompt" aria-label="${t("Message")}" placeholder="${running ? L("Add a follow up", "追加訊息⋯") : L("Message " + provider + "…", "傳訊息給 " + provider + "⋯")}"></textarea>
  ${attachmentList(chat, clips, expanded)}
  ${queued ? `<div class="queue-status">${L(queued + " queued", queued + " 則待送訊息")} ${!running ? '<button data-action="resume-queue">' + L("Resume", "繼續傳送") + "</button>" : ""} · <button data-action="clear-queue">${t("Cancel")}</button></div>` : ""}
- <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Model options", "模型選項")}">${model}</button><button class="text-button" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span>${running ? button("stop", "Square", t("Stop")) : ""}${button("attach-menu", "Paperclip", t("Add attachment"))}<button class="send" data-action="send" aria-label="${running ? sendLabel : t("Send message")}" title="${sendLabel} (${sendKey})"><span>${sendLabel}</span>${icon(running ? "ListEnd" : "CornerDownLeft", 15)}</button></div></div>`;
+ <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Model options", "模型選項")}">${modelCaption(choice)}</button><button class="text-button" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span><button type="button" class="icon-button" data-action="toggle-usage" aria-controls="chat-status" aria-expanded="${usageOpen}" title="${usageLabel}" aria-label="${usageLabel}"><i class="context-ring" aria-hidden="true"></i></button>${button("attach-menu", "Plus", t("Add attachment"), 'aria-haspopup="menu" aria-expanded="false"')}<button class="send" data-action="send" ${running ? 'data-queue="1"' : ""} aria-label="${running ? L("Append message", "追加訊息") : t("Send message")}" title="${running ? L("Append after this turn", "在目前回合後追加") : t("Send") + " (" + sendKey + ")"}">${icon("ArrowUp", 16)}</button>${running ? `<button class="send stop-turn" type="button" data-action="stop" title="${t("Stop")}" aria-label="${t("Stop")}">${icon("Square", 12)}</button>` : ""}</div></div>`;
   const p = $("#prompt");
   const more = el.querySelector(".more-attachments");
   if (more) {
@@ -267,15 +285,16 @@ export function drawComposer(s, act, refresh, provider) {
     more.onclick = () => showAll(more.getAttribute("aria-expanded") !== "true");
   }
   p.value = localStorage.getItem("draft." + chat) || "";
-  if (p.value.trim() === s.namingPrompts.get(chat)) p.value = "";
+  if (p.value.trim() === s.namingPrompts.get(chat)?.prompt) p.value = "";
   const box = el.querySelector(".composer-box");
   const grow = () => {
     p.style.height = "auto";
     p.style.height = Math.min(190, Math.max(76, p.scrollHeight)) + "px";
   };
-  const sendButton = box.querySelector(".send");
+  const sendButton = box.querySelector('[data-action="send"]');
   const ready = () => {
     sendButton.disabled = busyFiles(chat) || (!p.value.trim() && !clips.length);
+    sendButton.hidden = running && !p.value.trim() && !clips.length;
   };
   ready();
   p.oninput = () => {
@@ -291,12 +310,22 @@ export function drawComposer(s, act, refresh, provider) {
   };
   grow();
   p.onkeydown = (e) => {
-    if (e.key !== "Enter" || e.shiftKey || e.altKey || e.isComposing) return;
+    if (
+      e.key !== "Enter" ||
+      e.shiftKey ||
+      e.altKey ||
+      e.isComposing ||
+      e.keyCode === 229
+    )
+      return;
     if (s.settings.send_key === "command" && !e.metaKey && !e.ctrlKey) return;
     e.preventDefault();
+    if (e.repeat || sendButton.disabled) return;
     act(
       "send",
-      e.metaKey && running ? { dataset: { queue: "1" } } : undefined,
+      e.metaKey && running && s.settings.send_key !== "command"
+        ? { dataset: { queue: "1" } }
+        : undefined,
     ).catch(toast);
   };
   const handle = (f) => addFile(s, f, refresh).catch(toast);

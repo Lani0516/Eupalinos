@@ -4,7 +4,6 @@ import {
   createElement,
   Zap,
   GripVertical,
-  Trash2,
   Palette,
   Keyboard,
   UserCircle,
@@ -30,7 +29,6 @@ import {
   ArrowRight,
   ArrowUp,
   BookOpen,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -47,6 +45,7 @@ import {
   Ellipsis,
   ExternalLink,
   Eye,
+  EyeOff,
   File,
   FileCode2,
   FileDiff,
@@ -87,6 +86,7 @@ import {
   SquareTerminal,
   Sun,
   Terminal,
+  Trash2,
   Undo2,
   Unplug,
   Wrench,
@@ -95,7 +95,6 @@ import {
 const icons = {
   Zap,
   GripVertical,
-  Trash2,
   Palette,
   Keyboard,
   UserCircle,
@@ -121,7 +120,6 @@ const icons = {
   ArrowRight,
   ArrowUp,
   BookOpen,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -138,6 +136,7 @@ const icons = {
   Ellipsis,
   ExternalLink,
   Eye,
+  EyeOff,
   File,
   FileCode2,
   FileDiff,
@@ -178,6 +177,7 @@ const icons = {
   SquareTerminal,
   Sun,
   Terminal,
+  Trash2,
   Undo2,
   Unplug,
   Wrench,
@@ -188,6 +188,9 @@ export function icon(name, size = 16) {
   const k = name + size;
   if (!glyphs.has(k)) {
     const s = createElement(icons[name] || Circle);
+    s.classList.add(
+      "lucide-" + name.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase(),
+    );
     s.setAttribute("width", size);
     s.setAttribute("height", size);
     s.setAttribute("aria-hidden", "true");
@@ -213,9 +216,8 @@ export const providers = {
   cursor: "Cursor Agent",
 };
 export function agentLogo(provider) {
-  return Object.hasOwn(providers, provider)
-    ? `<img class="agent-logo brand-${provider}" src="./brands/${provider}.svg" width="16" height="16" alt="">`
-    : icon("Cpu");
+  if (!Object.hasOwn(providers, provider)) return icon("SquareTerminal");
+  return `<img class="agent-logo brand-${provider}" src="./brands/${provider}.svg" width="16" height="16" alt="">`;
 }
 export function logo(small = false) {
   const size = small ? 16 : 36;
