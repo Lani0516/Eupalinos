@@ -173,7 +173,7 @@ async fn dispatch(
                 remote::picker(&mut db, &sockets, &app, &terms, s, &data)
             }
             s if s.starts_with("remote_") => remote::dispatch(&mut db, &sockets, s, &data),
-            "repo_add" | "root_add" | "branches" | "status" | "files" | "file" | "save_file"
+            "repo_add" | "root_add" | "branches" | "status" | "list_directory" | "files" | "file" | "save_file"
             | "diff" | "commit" | "commit_files" | "commits" | "stage" | "unstage"
             | "checkpoints" | "checkpoint_diff" | "checkpoint_recover" | "reveal" => {
                 git::dispatch(&mut db, &workspaces, &op, &data)

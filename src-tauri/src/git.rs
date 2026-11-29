@@ -81,6 +81,53 @@ fn safe_file(dir: &Path, name: &str) -> Result<PathBuf> {
     }
     Ok(path)
 }
+fn list_directory(root: &Path, subpath: &str, offset: usize) -> Result<Value> {
+    const PAGE_SIZE: usize = 500;
+    let base = root.canonicalize().map_err(err)?;
+    let mut dir = base.clone();
+    if !subpath.is_empty() {
+        dir = base.join(relative(subpath)?).canonicalize().map_err(err)?;
+    }
+    let inside = dir
+        .strip_prefix(&base)
+        .map_err(|_| "Directory is outside the workspace")?;
+    if inside
+        .components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+    {
+        return Err("Git metadata is outside the file browser".into());
+    }
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir).map_err(err)? {
+        let entry = entry.map_err(err)?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case(".git") {
+            continue;
+        }
+        let ty = entry.file_type().map_err(err)?;
+        let kind = if ty.is_dir() {
+            "dir"
+        } else if ty.is_file() {
+            "file"
+        } else if ty.is_symlink() {
+            "link"
+        } else {
+            continue;
+        };
+        entries.push((kind, name));
+    }
+    entries.sort_by_cached_key(|(kind, name)| (*kind != "dir", name.to_lowercase(), name.clone()));
+    let more = entries.len().saturating_sub(offset) > PAGE_SIZE;
+    let items: Vec<_> = entries
+        .into_iter()
+        .skip(offset)
+        .take(PAGE_SIZE)
+        .map(|(kind, name)| json!({"kind":kind,"name":name}))
+        .collect();
+    Ok(json!({"items":items,"more":more}))
+}
 fn read_file(dir: &Path, name: &str) -> Result<Value> {
     let f = fs::File::open(safe_file(dir, name)?).map_err(err)?;
     let mut b = Vec::new();
@@ -489,6 +536,11 @@ pub fn dispatch(db: &mut Connection, workspaces: &Path, op: &str, v: &Value) -> 
     let dir = root(db, key)?;
     match op {
         "status" => status(db, key, &dir),
+        "list_directory" => list_directory(
+            &dir,
+            v["path"].as_str().unwrap_or(""),
+            v["offset"].as_u64().unwrap_or(0) as usize,
+        ),
         "files" => {
             let (b, cut) = preview(
                 &dir,
@@ -716,6 +768,41 @@ mod tests {
             ],
         )
         .unwrap();
+    }
+    #[test]
+    fn list_directory_browses_one_level_of_the_checkout_at_a_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("checkout");
+        fs::create_dir_all(root.join(".context")).unwrap();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::create_dir_all(root.join("src/nested")).unwrap();
+        fs::write(root.join("readme.md"), "").unwrap();
+        symlink(tmp.path(), root.join("linked")).unwrap();
+        assert_eq!(
+            list_directory(&root, "", 0).unwrap(),
+            json!({
+                "items": [{"kind":"dir","name":".context"}, {"kind":"dir","name":"src"},
+                          {"kind":"link","name":"linked"}, {"kind":"file","name":"readme.md"}],
+                "more":false
+            })
+        );
+        assert_eq!(
+            list_directory(&root, "src", 0).unwrap()["items"][0]["name"],
+            "nested"
+        );
+        assert!(list_directory(&root, "..", 0).is_err());
+        assert!(list_directory(&root, "linked", 0).is_err());
+        assert!(list_directory(&root, ".git", 0).is_err());
+        for i in 0..501 {
+            fs::write(root.join(".context").join(format!("{i:03}")), "").unwrap();
+        }
+        let first = list_directory(&root, ".context", 0).unwrap();
+        assert_eq!(first["items"].as_array().unwrap().len(), 500);
+        assert_eq!(first["more"], true);
+        assert_eq!(
+            list_directory(&root, ".context", 500).unwrap(),
+            json!({"items":[{"kind":"file","name":"500"}],"more":false})
+        );
     }
     #[test]
     fn names_are_picked_once_in_the_checkout_and_manual_overrides_survive() {

@@ -50,8 +50,9 @@ import {
   discardQueue,
   resumeQueue,
 } from "./composer.js";
-import { inspector as localInspector, fileView } from "./review.js";
-import { remoteHome, remoteInspector, newTree } from "./remote.js";
+import { inspector as localInspector } from "./review.js";
+import { remoteHome, remoteInspector } from "./remote.js";
+import { newTree } from "./file-tree.js";
 const inspector = (s) =>
   s.root?.kind === "ssh" ? remoteInspector(s) : localInspector(s);
 
@@ -76,13 +77,14 @@ const state = {
   changes: null,
   archive: false,
   plan: false,
-  fileQuery: "",
+  tree: newTree(),
   history: [],
   historyChat: null,
   historyFrom: null,
   older: false,
 };
 const S = state;
+const panels = new Map();
 let connectionGeneration = 0;
 let gitTimer = null;
 let renderToken = 0,
@@ -161,28 +163,37 @@ async function load() {
 }
 async function navigate(space, root, chat, rememberHistory = true) {
   if (rememberHistory) record();
+  const previousRoot = S.root?.id;
   select(space, root, chat);
+  const checkout = S.root;
+  if (checkout?.id !== previousRoot) {
+    clearTimeout(gitTimer);
+    gitTimer = null;
+    S.tree = newTree();
+    S.panel = panels.get(checkout?.id) || "files";
+  }
   S.screen = S.space ? "chat" : "home";
   S.archive = false;
   S.file = null;
-  S.fileQuery = "";
   S.changes = null;
-  S.remoteTree = newTree();
   S.connected = false;
   S.connectMessage = "";
-  connectionGeneration++;
-  if (S.root?.kind === "ssh") {
+  const generation = ++connectionGeneration;
+  if (checkout?.kind === "ssh") {
     S.screen = "remote";
     S.panel = "files";
     setPaneHidden("right", false);
-  } else if (S.panel === "files") {
-    S.panel = "changes";
   }
   await call("setting", { key: "location", value: JSON.stringify(remember()) });
-  await call("watch", {
-    root: S.root?.kind === "local" && !S.space?.archived ? S.root.id : null,
-  }).catch(toast);
+  if (generation !== connectionGeneration) return;
+  const local = checkout?.kind === "local" && !S.space?.archived;
+  await Promise.all([
+    call("watch", { root: local ? checkout.id : null }).catch(toast),
+    local && selectDefaultShell(checkout.id).catch(toast),
+  ]);
+  if (generation !== connectionGeneration) return;
   await render();
+  if (generation !== connectionGeneration) return;
   if (S.root?.kind === "ssh" && !S.space.archived) {
     await connectRemote();
   } else await refreshGit();
@@ -284,14 +295,46 @@ function setPaneHidden(side, hidden) {
 }
 function tabs() {
   const chats = S.chats.filter((c) => c.root === S.root?.id);
-  const toolbar = $("#tabs"),
-    previous = toolbar.querySelector(".tab-strip"),
-    scroll = previous?.scrollLeft || 0,
-    previousChat = previous?.querySelector(".on")?.dataset.id,
-    layout = $("#layout").classList;
-  toolbar.innerHTML = `${layout.contains("hide-left") ? button("left", "PanelLeft", "Show sidebar", 'aria-controls="sidebar" aria-expanded="false"') : ""}<button class="tab-context" data-action="${S.space ? "workspace-menu" : "home"}" ${S.space ? 'aria-haspopup="menu" aria-expanded="false"' : ""}>${S.space ? logo(true) : icon("House", 14)}<span>${esc(S.space?.name || t(S.archive ? "Archive" : "Home"))}</span></button>${S.chat ? `<div class="tab-strip">${chats.map((c) => `<button class="tab ${c.id === S.chat?.id && S.screen === "chat" ? "on" : ""}" data-action="switch-chat" data-id="${c.id}" title="${esc(c.name)}">${esc(c.name === "New chat" ? t("New chat") : c.name)}</button>`).join("")}</div>${button("newchat", "Plus", "New chat")}` : ""}<span class="spacer" data-tauri-drag-region></span>${S.root ? (S.root.kind === "ssh" ? "" : button("checkpoints", "History", "Workspace history")) + button("workspace-menu", "Ellipsis", "Workspace options", 'aria-haspopup="menu" aria-expanded="false"') : ""}${button("right", "PanelRight", "Toggle inspector", `aria-controls="inspector" aria-expanded="${!layout.contains("hide-right")}"`)}`;
-  const strip = toolbar.querySelector(".tab-strip");
-  if (!strip) return;
+  const layout = $("#layout").classList;
+  const name = S.space?.name || t(S.archive ? "Archive" : "Home");
+  const menu = S.space ? 'aria-haspopup="menu" aria-expanded="false"' : "";
+  const showLeft = layout.contains("hide-left")
+    ? button(
+        "left",
+        "PanelLeft",
+        "Show sidebar",
+        'aria-controls="sidebar" aria-expanded="false"',
+      )
+    : "";
+  $("#workspace-titlebar").innerHTML =
+    `<button class="workspace-title" data-action="${S.space ? "workspace-menu" : "home"}" title="${esc(S.space ? name + " · " + t("Workspace options") : name)}" ${menu}>${esc(name)}</button><span class="spacer" data-tauri-drag-region></span>` +
+    showLeft +
+    button(
+      "right",
+      "PanelRight",
+      "Toggle inspector",
+      `aria-controls="inspector" aria-expanded="${!layout.contains("hide-right")}"`,
+    );
+
+  const bar = $("#chat-tabs");
+  bar.hidden = !S.chat;
+  if (!S.chat) {
+    bar.replaceChildren();
+    return;
+  }
+  bar.setAttribute("aria-label", L("Chats", "聊天"));
+  const previous = bar.querySelector(".tab-strip");
+  const scroll = previous?.scrollLeft || 0;
+  const previousChat = previous?.querySelector(".on")?.dataset.id;
+  const chatTabs = chats.map((c) => {
+    const label = c.name === "New chat" ? t("New chat") : c.name;
+    const selected = c.id === S.chat.id && S.screen === "chat";
+    return `<button class="tab${selected ? " on" : ""}" ${selected ? 'aria-current="page"' : ""} data-action="switch-chat" data-id="${esc(c.id)}" title="${esc(label)}">${esc(label)}</button>`;
+  });
+  bar.innerHTML =
+    `<div class="tab-strip">${chatTabs.join("")}</div>` +
+    button("newchat", "Plus", "New chat");
+  const strip = bar.querySelector(".tab-strip");
   strip.scrollLeft = scroll;
   const selected = strip.querySelector(".on");
   if (selected && selected.dataset.id !== previousChat)
@@ -373,12 +416,13 @@ async function displayChat(token, scroll = true) {
   });
   if (scroll) view.scrollTop = view.scrollHeight;
 }
-async function refreshGit() {
+async function refreshGit(reloadFiles = false) {
   const n = ++loadToken,
     root = S.root?.id;
   if (!root) return;
   if (S.space?.archived) return inspector(S);
   if (S.root.kind === "ssh") {
+    if (reloadFiles) S.tree.pages.clear();
     return remoteInspector(S);
   }
   const result = await call("status", { root }).catch((e) => ({
@@ -387,6 +431,7 @@ async function refreshGit() {
   }));
   if (n !== loadToken || S.root?.id !== root) return;
   S.changes = result;
+  if (reloadFiles) S.tree.pages.clear();
   await inspector(S);
 }
 let lastView;
@@ -398,9 +443,14 @@ async function render() {
   if (S.screen === "home" || !S.root) homePage();
   else if (S.screen === "remote") remoteHome(S);
   else if (S.screen === "chat") await chatView(token);
-  else if (S.screen === "file")
-    await fileView(S, S.file, () => token === renderToken);
-  else if (S.screen === "terminal")
+  else if (S.screen === "file") {
+    const file = S.file;
+    const current = () =>
+      token === renderToken && S.screen === "file" && S.file === file;
+    const { fileView } = await import("./file-view.js");
+    if (!current()) return;
+    await fileView(S, file, current);
+  } else if (S.screen === "terminal")
     $("#view").innerHTML =
       `<div class="wide-term"><div class="fhead">${button("wide", "ArrowLeft", "Collapse terminal")}${t("Terminal")}</div><div class="term-mount" id="wide-mount"></div></div>`;
   if (token !== renderToken) return;
@@ -436,7 +486,7 @@ async function terminalModule() {
   return termImport;
 }
 let dockToken = 0;
-async function dock() {
+async function dock(focus = false) {
   const generation = ++dockToken,
     root = S.root?.id;
   if (S.space?.archived) {
@@ -459,13 +509,21 @@ async function dock() {
     body.innerHTML = `<div class="run-empty"><div class="play-sign">${icon("Play", 36)}</div><button class="compact" data-action="run" ${root ? "" : "disabled"}>${t("Start Dev")} <kbd>⌘R</kbd></button><span>${t("Test your changes here.")}</span></div>`;
     return;
   }
-  body.innerHTML =
-    S.screen === "terminal"
-      ? `<div class="run-empty">${L("Terminal expanded", "終端已展開")}</div>`
-      : '<div class="term-mount" id="dock-mount"></div>';
+  if (S.screen === "terminal")
+    body.innerHTML = `<div class="run-empty">${L("Terminal expanded", "終端已展開")}</div>`;
+  else if (!body.querySelector("#dock-mount"))
+    body.innerHTML = '<div class="term-mount" id="dock-mount"></div>';
   const target = S.screen === "terminal" ? $("#wide-mount") : $("#dock-mount");
   const m = await terminalModule();
-  if (generation === dockToken && target) m.mount(current.id, target);
+  if (generation === dockToken && target) m.mount(current.id, target, focus);
+}
+async function selectDefaultShell(root) {
+  const selected = S.whichTerm[root];
+  // null means the user selected Run or closed the last terminal.
+  if (selected === null || S.terms.some((t) => t.id === selected)) return;
+  const shell = await call("term_new", { root, kind: "shell", reuse: true });
+  if (!S.terms.some((t) => t.id === shell.id)) S.terms.push(shell);
+  if (S.whichTerm[root] === selected) S.whichTerm[root] = shell.id;
 }
 async function connectRemote() {
   const generation = ++connectionGeneration,
@@ -484,7 +542,7 @@ async function connectRemote() {
   S.terms = await call("term_list");
   if (generation !== connectionGeneration) return;
   S.whichTerm[root] = live.id;
-  await dock();
+  await dock(true);
   for (
     let i = 0;
     i < 180 && generation === connectionGeneration && S.root?.id === root;
@@ -494,7 +552,7 @@ async function connectRemote() {
       if (generation !== connectionGeneration) return;
       S.connected = true;
       S.connectMessage = "";
-      S.remoteTree.pages.clear();
+      S.tree.pages.clear();
       await remoteInspector(S);
       return;
     }
@@ -542,10 +600,11 @@ function editRemote(target, space) {
 async function newTerminal(kind, extra = {}) {
   if (!S.root) throw Error("Open a workspace first");
   const item = await call("term_new", { root: S.root.id, kind, ...extra });
-  S.terms.push(item);
-  S.whichTerm[S.root.id] = item.id;
+  if (!S.terms.some((t) => t.id === item.id)) S.terms.push(item);
+  S.whichTerm[item.root] = item.id;
+  if (S.root?.id !== item.root) return;
   $("#dialog").close();
-  await dock();
+  await dock(true);
 }
 function inputPrompt(text) {
   if (!S.chat) return;
@@ -652,11 +711,10 @@ async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
           !result.naming &&
           S.repos.find((r) => r.id === repo)?.setup?.trim()
         ) {
-          const term = await call("term_new", {
+          await call("term_new", {
             root: result.root,
             kind: "setup",
           });
-          S.whichTerm[result.root] = term.id;
         }
         if (prompt) {
           await startTurn(
@@ -676,13 +734,17 @@ async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
       );
       showProject(repo);
       await load();
+      setPaneHidden("right", false);
+      setLocal("hide-right", "0");
       await navigate(result.space, result.root, result.chat);
+      if (
+        S.chat?.id === result.chat &&
+        document.activeElement === document.body
+      )
+        $("#prompt")?.focus();
       const startError = await launch;
       await load();
-      if (S.chat?.id === result.chat) {
-        await render();
-        $("#prompt")?.focus();
-      }
+      if (S.chat?.id === result.chat) await render();
       if (startError)
         toast(
           prompt
@@ -961,6 +1023,10 @@ async function archiveSpace(space, confirmation) {
       ...(confirmation ? { confirmation } : {}),
     });
     completedArchiveHooks.delete(space.id);
+    if (!space.archived) {
+      for (const r of S.roots.filter((r) => r.space === space.id))
+        delete S.whichTerm[r.id];
+    }
     await load();
     if (S.space?.id === space.id) await home();
     else {
@@ -970,21 +1036,6 @@ async function archiveSpace(space, confirmation) {
   } finally {
     archiving.delete(space.id);
   }
-}
-async function checkpoints() {
-  if (!S.root) return;
-  const cps = await call("checkpoints", { root: S.root.id });
-  modal(
-    "Checkpoints",
-    cps.length
-      ? cps
-          .map(
-            (c) =>
-              `<div class="home-row">${icon("History")}<span>${esc(new Date(c.created * 1000).toLocaleString())}<small>${esc(S.chats.find((x) => x.id === c.chat)?.name || "Chat")}</small></span><span class="spacer"></span><button class="compact" data-action="snapshot" data-id="${c.id}">Diff</button><button class="compact" data-action="recover" data-id="${c.id}">${L("Recover", "復原副本")}</button></div>`,
-          )
-          .join("")
-      : `<p class="hint">${L("A snapshot is saved before each chat turn.", "每次聊天回合前都會建立工作樹快照。")}</p>`,
-  );
 }
 async function showFile(kind, path, extras = {}) {
   S.file = { kind, path, ...extras };
@@ -1029,8 +1080,9 @@ async function act(a, el) {
       await expandTerminal();
       if (!S.whichTerm[S.root.id]) await connectRemote();
       return;
+    case "dir":
     case "remote-dir": {
-      const tree = S.remoteTree;
+      const tree = S.tree;
       if (tree.expanded.has(path)) {
         for (const key of [...tree.expanded])
           if (key === path || key.startsWith(path + "/")) {
@@ -1038,23 +1090,27 @@ async function act(a, el) {
             tree.pages.delete(key);
           }
       } else tree.expanded.add(path);
-      return remoteInspector(S);
+      return inspector(S);
     }
+    case "more":
     case "remote-more": {
-      const tree = S.remoteTree,
+      const tree = S.tree,
         old = tree.pages.get(path);
       if (!old?.more) return;
-      const next = await call("remote_list", {
-        root: S.root.id,
-        path,
-        offset: old.items.length,
-      });
-      if (tree !== S.remoteTree) return;
+      const next = await call(
+        S.root.kind === "ssh" ? "remote_list" : "list_directory",
+        {
+          root: S.root.id,
+          path,
+          offset: old.items.length,
+        },
+      );
+      if (tree !== S.tree || tree.pages.get(path) !== old) return;
       tree.pages.set(path, {
         items: [...old.items, ...next.items],
         more: next.more,
       });
-      return remoteInspector(S);
+      return inspector(S);
     }
     case "remote-file":
     case "remote-diff":
@@ -1237,18 +1293,30 @@ async function act(a, el) {
       return settings("usage");
     case "preferences":
       return settings();
+    case "toggle-file-search": {
+      if (!S.root || S.panel !== "files" || S.space?.archived) return;
+      const tree = S.tree;
+      tree.searchOpen = !tree.searchOpen;
+      if (!tree.searchOpen) tree.filter = "";
+      const update = inspector(S);
+      const target = tree.searchOpen
+        ? $("#file-filter")
+        : $('#inspect-actions [data-action="toggle-file-search"]');
+      target?.focus({ preventScroll: true });
+      return update;
+    }
     case "panel": {
       const changed = S.panel !== id;
       const root = S.root?.id;
       S.panel = id;
+      if (S.root?.kind === "local") panels.set(root, id);
       await inspector(S);
       if (changed && S.panel === id && S.root?.id === root)
         animatePaneIn($("#inspect-content"));
       return;
     }
     case "refresh":
-      if (S.root?.kind === "ssh") S.remoteTree?.pages.clear();
-      return refreshGit();
+      return refreshGit(true);
     case "reveal":
       if (targetRoot?.kind === "local")
         await call("reveal", {
@@ -1263,26 +1331,16 @@ async function act(a, el) {
       return;
     case "edit-file": {
       if (S.file?.kind !== "file") return;
-      const root = S.root.id,
-        p = S.file.path;
-      const f = await call("file", { root, path: p });
-      if (f.truncated || f.binary)
-        throw Error("This file cannot be edited in the preview");
-      return modal(
-        "Edit " + p,
-        `<textarea class="editor" name="text" aria-label="File text" rows="17" spellcheck="false">${esc(f.text)}</textarea>`,
-        async (values) => {
-          await call("save_file", {
-            root,
-            path: p,
-            original: f.text,
-            text: values.text,
-          });
-          await render();
-          await refreshGit();
-        },
-        "Save file",
-      );
+      const file = S.file,
+        root = S.root.id;
+      const current = () =>
+        S.root?.id === root && S.screen === "file" && S.file === file;
+      const { editFile } = await import("./file-view.js");
+      if (!current()) return;
+      return editFile(root, file.path, current, async () => {
+        await render();
+        await refreshGit();
+      });
     }
     case "page-prev":
     case "page-next":
@@ -1522,46 +1580,51 @@ async function act(a, el) {
       return newTerminal(kind);
     }
     case "dock-run":
-      delete S.whichTerm[S.root?.id];
+      if (S.root) S.whichTerm[S.root.id] = null;
       if (S.screen === "terminal") return collapseTerminal();
       return dock();
     case "term-tab":
       S.whichTerm[S.root.id] = id;
-      return dock();
+      return dock(true);
     case "wide":
       return S.screen === "terminal" ? collapseTerminal() : expandTerminal();
     case "term-close": {
-      const current = S.whichTerm[S.root.id];
+      const root = S.root.id,
+        current = S.whichTerm[root];
       return modal(
         "Close terminal?",
         `<p>${L("Closing this terminal ends its process.", "關閉此終端會結束其中執行的程序。")}</p>`,
         async () => {
-          termModule?.detach();
+          if (S.root?.id === root && S.whichTerm[root] === current)
+            termModule?.detach();
           await call("term_close", { id: current });
           S.terms = S.terms.filter((t) => t.id !== current);
-          delete S.whichTerm[S.root.id];
+          if (S.whichTerm[root] === current)
+            S.whichTerm[root] =
+              S.terms.find((t) => t.root === root && t.name === "Terminal")
+                ?.id ?? null;
+          if (S.root?.id !== root) return;
           if (S.root?.kind === "ssh") {
             S.connected = false;
             S.connectMessage = "SSH terminal closed. Reconnect to browse.";
+            if (S.screen !== "terminal") await inspector(S);
           }
           if (S.screen === "terminal") return collapseTerminal();
-          await render();
+          await dock();
         },
         "Close terminal",
       );
     }
     case "checkpoints":
-      return checkpoints();
-    case "recover":
-      return modal(
-        "Recover checkpoint",
-        `<p>${L("Open a separate worktree containing the files saved at this checkpoint.", "另開工作樹，取回此檢查點儲存的檔案。")}</p>`,
-        async () => {
-          const p = await call("checkpoint_recover", { root: S.root.id, id });
-          toast("Recovered to " + p);
-        },
-        "Recover copy",
-      );
+    case "recover": {
+      const root = S.root?.id;
+      if (!root) return;
+      const preview = await import("./file-view.js");
+      if (S.root?.id !== root) return;
+      return a === "checkpoints"
+        ? preview.checkpoints(S, root)
+        : preview.recoverCheckpoint(root, id);
+    }
     case "todo":
     case "comment": {
       const line = Number(el?.dataset.line) || 0;
@@ -1680,6 +1743,17 @@ async function act(a, el) {
       return showFile("diff", path, { scope: "commit", commit: id });
   }
 }
+$("#file-filter").oninput = (e) => {
+  S.tree.filter = e.currentTarget.value;
+  inspector(S).catch(toast);
+};
+$("#file-filter").onkeydown = (e) => {
+  if (e.key === "Escape" && !e.isComposing) {
+    e.preventDefault();
+    e.stopPropagation();
+    act("toggle-file-search").catch(toast);
+  }
+};
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el || el.disabled) return;
@@ -1765,22 +1839,20 @@ async function boot() {
   await Promise.all([
     listen("workspace-files-changed", ({ payload }) => {
       queueSignals([S.roots.find((r) => r.id === payload)?.space]);
-      if (
-        S.root?.id !== payload ||
-        document.hidden ||
-        S.panel !== "changes" ||
-        gitTimer
-      )
+      if (S.root?.id !== payload) return;
+      if (document.hidden || !["changes", "files"].includes(S.panel)) {
+        S.tree.pages.clear();
         return;
+      }
+      if (gitTimer) return;
       gitTimer = setTimeout(() => {
         gitTimer = null;
-        if (S.root?.id === payload) refreshGit().catch(toast);
+        if (S.root?.id === payload) refreshGit(true).catch(toast);
       }, 350);
     }),
     listen("term-ready", ({ payload }) => termModule?.paint(payload)),
     listen("workspace-named", async ({ payload }) => {
       queueSignals([S.roots.find((r) => r.id === payload.root)?.space]);
-      if (payload.setup?.id) S.whichTerm[payload.root] = payload.setup.id;
       await load();
       await render();
     }),
@@ -1869,7 +1941,11 @@ setInterval(() => {
 window.addEventListener("focus", () => {
   queueSignals(visibleSignals());
   if (experience?.open()) refreshIdentity(true).catch(toast);
-  if (S.root && !$("#dialog").open && S.panel !== "files")
+  if (
+    S.root &&
+    !$("#dialog").open &&
+    (S.panel !== "files" || (S.root.kind === "local" && !S.tree.pages.has("")))
+  )
     refreshGit().catch(toast);
 });
 

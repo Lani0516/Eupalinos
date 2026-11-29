@@ -213,6 +213,13 @@ impl Terminals {
         }
         cmd.env("TERM", "xterm-256color");
         let mut terms = self.0.lock().unwrap();
+        if kind == "shell" && v["reuse"] == true {
+            if let Some(t) = terms.values().find(|t| {
+                t.root == root && t.name == name && t.buffer.lock().unwrap().exit.is_none()
+            }) {
+                return Ok(json!({"id":t.key,"root":root,"name":name}));
+            }
+        }
         let lease = if kind == "action" {
             Some(nac_tools::lock_run_action(db, root).map_err(err)?)
         } else {
