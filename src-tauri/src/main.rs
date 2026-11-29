@@ -9,6 +9,7 @@ mod qa;
 mod remote;
 mod ssh_config;
 mod terminal;
+mod updates;
 mod watcher;
 mod workspace_tools;
 use db::{arg, err, Result};
@@ -25,6 +26,7 @@ struct Runtime {
     sockets: remote::Sockets,
     watcher: Arc<watcher::ActiveWatcher>,
     started: Instant,
+    updates: updates::Updates,
     _lock: File,
 }
 #[tauri::command]
@@ -40,6 +42,9 @@ async fn dispatch(
     let watcher = state.watcher.clone();
     let jobs = state.jobs.clone();
     let terms = state.terms.clone();
+    if op.starts_with("update_") {
+        return state.updates.dispatch(&app, &dir, &op, &data).await;
+    }
     #[cfg(feature = "desktop-qa")]
     if op.starts_with("qa_") {
         return qa::dispatch(&app, &dir, &op, &data);
@@ -139,6 +144,7 @@ fn main() {
     let started = Instant::now();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             #[cfg(feature = "desktop-qa")]
             if app.config().identifier != "dev.nac.qa" || std::env::var_os("NAC_DATA_DIR").is_none()
@@ -166,6 +172,7 @@ fn main() {
                 db::import_legacy(&dir)?;
             }
             db::init(&dir)?;
+            updates::restore_focus(app.handle(), &dir);
             app.manage(Runtime {
                 dir,
                 workspaces,
@@ -174,6 +181,7 @@ fn main() {
                 sockets: remote::Sockets::new()?,
                 watcher: Arc::default(),
                 started,
+                updates: updates::Updates::default(),
                 _lock: lock,
             });
             menus::install(app.handle(), false)?;
@@ -190,6 +198,7 @@ fn main() {
             let s = app.state::<Runtime>();
             s.jobs.shutdown();
             s.terms.shutdown();
+            let _ = FileExt::unlock(&s._lock);
         }
     });
 }

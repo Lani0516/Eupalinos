@@ -94,6 +94,7 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
                 "first-run",
                 "composer",
                 "workspace-tools-chat",
+                "update-available",
             ]
             .contains(&name)
             {
@@ -113,7 +114,9 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
             Ok(Value::Null)
         }
         "qa_context" => Ok(
-            json!({"dir":dir,"again":dir.join("first-pass").exists(),"remote_restart":dir.join("second-pass").exists()}),
+            json!({"dir":dir,"again":dir.join("first-pass").exists(),"remote_restart":dir.join("second-pass").exists(),
+                "update_scenario":std::fs::read_to_string(dir.join("qa-update-scenario")).ok(),
+                "version":app.package_info().version.to_string()}),
         ),
         "qa_done" => {
             std::fs::write(

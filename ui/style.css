@@ -994,6 +994,28 @@ textarea::placeholder {
   z-index: 20;
   white-space: pre-wrap;
 }
+#update-notice {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 15;
+  max-width: min(340px, 90vw);
+  padding: 14px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px var(--shadow);
+}
+#update-notice strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+#update-notice div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
 @media (max-width: 1080px) {
   :root {
     --left: 191px;

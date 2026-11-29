@@ -16,6 +16,12 @@ import {
   providers,
 } from "./common.js";
 import { L, t, language } from "./locale.js";
+import {
+  checkUpdates,
+  paintUpdates,
+  setUpdateMode,
+  startUpdates,
+} from "./updates.js";
 import { animatePaneIn, setMotion } from "./motion.js";
 import { identity, refreshIdentity, observeIdentity } from "./identity.js";
 import { drawSidebar, toggleGroup, showProject } from "./navigation.js";
@@ -584,6 +590,8 @@ async function savePref(key, value) {
   await call("setting", { key, value });
   S.settings[key] = value;
   theme();
+  if (key === "update_mode") setUpdateMode(value);
+  else if (key === "language") paintUpdates();
 }
 function changeZoom(percent) {
   zoomIntent = Math.max(70, Math.min(160, Math.round(percent / 10) * 10));
@@ -1605,6 +1613,7 @@ async function boot() {
       }
     }),
     listen("menu-action", ({ payload }) => {
+      if (payload === "check-updates") return void checkUpdates();
       if ($("#project-picker").open && !payload.startsWith("zoom-")) return;
       if (experience?.open() && !payload.startsWith("zoom-")) {
         if (payload === "search") $("#settings-search")?.focus();
@@ -1615,6 +1624,13 @@ async function boot() {
     }),
   ]);
   await load();
+  if (
+    await startUpdates(S.settings.update_mode).catch((e) => {
+      toast(e);
+      return false;
+    })
+  )
+    return;
   if (S.settings.zoom && Number(S.settings.zoom) !== 100)
     await changeZoom(Number(S.settings.zoom));
   let loc;
