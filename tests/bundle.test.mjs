@@ -29,6 +29,20 @@ test("native bridge is limited to the project window", async () => {
   );
 });
 
+test("every in-app dropdown uses the themed list", async () => {
+  const assets = (await readdir("ui")).filter((name) =>
+    /\.(?:html|js)$/.test(name),
+  );
+  for (const name of assets) {
+    const source = await readFile("ui/" + name, "utf8");
+    assert.doesNotMatch(
+      source,
+      /<select(?:\s|>)|createElement\(\s*["']select["']/i,
+      name,
+    );
+  }
+});
+
 test("file type icons resolve to local SVG symbols in the build", async () => {
   const sprite = await readFile("dist/file-icons.svg", "utf8");
   for (const [path, type] of [

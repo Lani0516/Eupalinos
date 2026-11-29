@@ -1,6 +1,6 @@
 import { $, esc, icon, button, call, toast } from "./common.js";
+import { modelCaption, optionsFor } from "./model-choice.js";
 import { L, t } from "./locale.js";
-import { modelCaption, runOptions } from "./model-choice.js";
 const totals = new Map(),
   influx = new Map(),
   outbox = new Map();
@@ -63,9 +63,14 @@ export function enqueue(chat, job) {
 export function resumeQueue(chat) {
   armed.add(chat);
 }
-export function takeNext(chat) {
+export function takeNext(chat, provider) {
   if (!armed.has(chat)) return;
   const next = pending(chat).shift();
+  // Older queues copied the global Codex effort into Claude jobs, where it was ignored.
+  if (next && provider === "claude" && !Object.hasOwn(next, "speed")) {
+    next.effort = "";
+    next.speed = "standard";
+  }
   saveQueue(chat);
   return next;
 }
@@ -239,7 +244,11 @@ export function drawComposer(s, act, refresh, provider) {
   el.hidden = false;
   const running = s.active.includes(chat),
     clips = files(chat),
-    queued = queueCount(chat);
+    queued = queueCount(chat),
+    choice = {
+      provider: s.chat.provider,
+      ...optionsFor(s.settings, s.chat.provider, s.chat),
+    };
   const attachments = el.querySelector(".attachments");
   const expanded =
     attachments?.dataset.chat === chat &&
@@ -255,10 +264,10 @@ export function drawComposer(s, act, refresh, provider) {
     s.settings.usage_strip === "on"
       ? L("Waiting for CLI usage…", "等待 CLI 回報用量⋯")
       : "";
-  el.innerHTML = `<div class="status-strip" id="chat-status" data-chat="${chat}" data-empty="${esc(noUsage)}" ${usageOpen ? "" : "hidden"}>${strip(chat) || esc(noUsage)}</div><div class="composer-box" data-ultra="${runOptions(s.settings, s.chat.provider, s.chat).effort === "ultra"}"><textarea id="prompt" aria-label="${t("Message")}" placeholder="${running ? L("Add a follow up", "追加訊息⋯") : L("Message " + provider + "…", "傳訊息給 " + provider + "⋯")}"></textarea>
+  el.innerHTML = `<div class="status-strip" id="chat-status" data-chat="${chat}" data-empty="${esc(noUsage)}" ${usageOpen ? "" : "hidden"}>${strip(chat) || esc(noUsage)}</div><div class="composer-box" data-ultra="${choice.effort === "ultra"}"><textarea id="prompt" aria-label="${t("Message")}" placeholder="${running ? L("Add a follow up", "追加訊息⋯") : L("Message " + provider + "…", "傳訊息給 " + provider + "⋯")}"></textarea>
  ${attachmentList(chat, clips, expanded)}
  ${queued ? `<div class="queue-status">${L(queued + " queued", queued + " 則待送訊息")} ${!running ? '<button data-action="resume-queue">' + L("Resume", "繼續傳送") + "</button>" : ""} · <button data-action="clear-queue">${t("Cancel")}</button></div>` : ""}
- <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Model options", "模型選項")}">${modelCaption(s.settings, s.chat.provider, s.chat)}</button><button class="text-button" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span><button type="button" class="icon-button" data-action="toggle-usage" aria-controls="chat-status" aria-expanded="${usageOpen}" title="${usageLabel}" aria-label="${usageLabel}"><i class="context-ring" aria-hidden="true"></i></button>${button("attach-menu", "Plus", t("Add attachment"), 'aria-haspopup="menu" aria-expanded="false"')}<button class="send" data-action="send" ${running ? 'data-queue="1"' : ""} aria-label="${running ? L("Append message", "追加訊息") : t("Send message")}" title="${running ? L("Append after this turn", "在目前回合後追加") : t("Send") + " (" + sendKey + ")"}">${icon("ArrowUp", 16)}</button>${running ? `<button class="send stop-turn" type="button" data-action="stop" title="${t("Stop")}" aria-label="${t("Stop")}">${icon("Square", 12)}</button>` : ""}</div></div>`;
+ <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Model options", "模型選項")}">${modelCaption(choice)}</button><button class="text-button" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span><button type="button" class="icon-button" data-action="toggle-usage" aria-controls="chat-status" aria-expanded="${usageOpen}" title="${usageLabel}" aria-label="${usageLabel}"><i class="context-ring" aria-hidden="true"></i></button>${button("attach-menu", "Plus", t("Add attachment"), 'aria-haspopup="menu" aria-expanded="false"')}<button class="send" data-action="send" ${running ? 'data-queue="1"' : ""} aria-label="${running ? L("Append message", "追加訊息") : t("Send message")}" title="${running ? L("Append after this turn", "在目前回合後追加") : t("Send") + " (" + sendKey + ")"}">${icon("ArrowUp", 16)}</button>${running ? `<button class="send stop-turn" type="button" data-action="stop" title="${t("Stop")}" aria-label="${t("Stop")}">${icon("Square", 12)}</button>` : ""}</div></div>`;
   const p = $("#prompt");
   const more = el.querySelector(".more-attachments");
   if (more) {

@@ -1,3 +1,5 @@
+import { hasCatalog, liveChoice } from "./model-catalog.js";
+import { installChoiceFields } from "./choice-field.js";
 import { listen } from "@tauri-apps/api/event";
 import {
   $,
@@ -14,12 +16,7 @@ import {
   timeAgo,
   providers,
 } from "./common.js";
-import {
-  bindModelField,
-  modelCaption,
-  modelField,
-  runOptions,
-} from "./model-choice.js";
+import { paintModelChoice, optionsFor } from "./model-choice.js";
 import { actionMenu } from "./picker.js";
 import { L, t, language } from "./locale.js";
 import {
@@ -37,19 +34,6 @@ import {
   showProject,
   syncHint,
 } from "./navigation.js";
-import {
-  drawComposer,
-  parts,
-  clearParts,
-  removePart,
-  addFile,
-  queryUsage,
-  busyFiles,
-  enqueue,
-  takeNext,
-  discardQueue,
-  resumeQueue,
-} from "./composer.js";
 import { inspector as localInspector } from "./review.js";
 import { remoteHome, remoteInspector } from "./remote.js";
 import { newTree } from "./file-tree.js";
@@ -85,6 +69,7 @@ const state = {
 };
 const S = state;
 const panels = new Map();
+let composerUI;
 let connectionGeneration = 0;
 let gitTimer = null;
 let renderToken = 0,
@@ -341,10 +326,33 @@ function tabs() {
     selected.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 function composer() {
+  if (!composerUI) return;
   const old = $("#prompt"),
     focused = old && old === document.activeElement,
     range = focused ? [old.selectionStart, old.selectionEnd] : null;
-  drawComposer(S, act, composer, nameOf(S.chat?.provider) || "CLI");
+  composerUI.drawComposer(S, act, composer, nameOf(S.chat?.provider) || "CLI");
+  const trigger = $("#composer .model-control"),
+    chat = S.chat;
+  if (
+    trigger &&
+    chat &&
+    hasCatalog(chat.provider) &&
+    (!chat.model || !chat.effort || !chat.speed)
+  ) {
+    const choice = {
+      provider: chat.provider,
+      ...optionsFor(S.settings, chat.provider, chat),
+    };
+    const caption = trigger.innerHTML;
+    liveChoice(S.settings, choice, chat.root)
+      .then((next) => {
+        if (trigger.isConnected && trigger.innerHTML === caption)
+          paintModelChoice(trigger, next);
+      })
+      .catch((error) => {
+        if (trigger.isConnected) trigger.title = String(error);
+      });
+  }
   if (focused && $("#prompt")) {
     $("#prompt").focus({ preventScroll: true });
     $("#prompt").setSelectionRange(...range);
@@ -368,7 +376,7 @@ async function chatView(token) {
     S.chat?.id !== chat
   )
     return;
-  queryUsage(chat).catch(toast);
+  composerUI?.queryUsage(chat).catch(toast);
   if (S.historyChat !== chat) S.historyFrom = null;
   S.historyChat = chat;
   S.history = entries;
@@ -437,6 +445,10 @@ async function refreshGit(reloadFiles = false) {
 let lastView;
 async function render() {
   const token = ++renderToken;
+  if (S.screen === "chat" && S.chat && !composerUI) {
+    composerUI = await import("./composer.js");
+    if (token !== renderToken) return;
+  }
   sidebar();
   tabs();
   composer();
@@ -686,9 +698,8 @@ async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
     repoId: repos.some((r) => r.id === repoId) ? repoId : repos[0].id,
     attachBranch,
     startFrom,
-    defaultAgent: S.settings.provider || "codex",
-    settings: S.settings,
-    chats: S.chats,
+    state: S,
+    manageModels: editPresets,
     repoPrefs: S.repoPrefs,
     addRepository,
     commandEnter: S.settings.send_key === "command",
@@ -702,7 +713,8 @@ async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
       repoPref(id, "base", projectBase || S.settings.default_base),
     create: (values) =>
       call("root_add", { ...values, ...(attach ? { space } : {}) }),
-    async enter(result, repo, draft, provider, options) {
+    async enter(result, repo, draft, options) {
+      const returnTarget = document.activeElement;
       const prompt = draft?.trim(),
         key = "draft." + result.chat;
       if (prompt) setLocal(key, draft);
@@ -721,7 +733,7 @@ async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
             {
               chat: result.chat,
               prompt,
-              ...runOptions(S.settings, provider, options),
+              ...options,
               plan: S.plan,
             },
             result.naming,
@@ -739,7 +751,8 @@ async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
       await navigate(result.space, result.root, result.chat);
       if (
         S.chat?.id === result.chat &&
-        document.activeElement === document.body
+        (document.activeElement === document.body ||
+          document.activeElement === returnTarget)
       )
         $("#prompt")?.focus();
       const startError = await launch;
@@ -757,32 +770,26 @@ async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
     },
   });
 }
-function newChatForm() {
-  const root = S.root,
-    space = S.space;
-  if (root?.kind !== "local" || space.archived)
-    throw Error(t("Open a workspace first"));
-  const provider = S.chat?.provider || S.settings.provider || "codex";
-  const d = modal(
-    "New chat",
-    modelField(S.settings, provider),
-    async (f) => {
-      const id = await call("new_chat", {
-        root: root.id,
-        provider: f.provider,
-        options: selection(),
-      });
-      d.close();
-      await load();
-      await navigate(space.id, root.id, id);
-      $("#prompt")?.focus();
-    },
-    "Start chat",
-  );
-  const selection = bindModelField(d.querySelector("form"), {
-    settings: S.settings,
-    chats: S.chats,
+async function newChatForm() {
+  const { openNewChat } = await import("./model-picker.js");
+  openNewChat(S, editPresets, async (space, root, id) => {
+    await load();
+    await navigate(space, root, id);
+    $("#prompt")?.focus();
   });
+}
+async function editPresets() {
+  const draft = $("#dialog");
+  const form = draft.open && draft.querySelector("form");
+  if (form) draft.dataset.editingPresets = "true";
+  const restore = () => {
+    delete draft.dataset.editingPresets;
+    if (form?.isConnected && !draft.open) {
+      draft.showModal();
+      form.querySelector(".model-control")?.focus();
+    }
+  };
+  await (await getExperience()).show("models", "Scripts", restore);
 }
 let zoomWrite = Promise.resolve(),
   zoomIntent = null;
@@ -879,14 +886,15 @@ async function startTurn(
     if (starting.get(job.chat) === request) starting.delete(job.chat);
   }
 }
+const preparingModel = new Set();
 async function send(forceQueue = false) {
   const input = $("#prompt");
   if (!input || !S.chat) return;
   const chat = S.chat.id,
     root = S.root.id,
-    clips = parts(chat),
+    clips = composerUI.parts(chat),
     text = input.value.trim();
-  if (busyFiles(chat))
+  if (composerUI.busyFiles(chat))
     throw Error(
       L("Wait for the attachment to finish.", "請等候附件載入完成。"),
     );
@@ -894,22 +902,44 @@ async function send(forceQueue = false) {
   const prompt = [text, ...clips.map((c) => c.name + " — @" + c.path)]
     .filter(Boolean)
     .join("\n");
+  if (preparingModel.has(chat)) return;
+  preparingModel.add(chat);
+  let options;
+  try {
+    options = await liveChoice(
+      S.settings,
+      {
+        provider: S.chat.provider,
+        ...optionsFor(S.settings, S.chat.provider, S.chat),
+      },
+      root,
+    );
+  } finally {
+    preparingModel.delete(chat);
+  }
+  if (
+    S.chat?.id !== chat ||
+    $("#prompt")?.value.trim() !== text ||
+    JSON.stringify(composerUI.parts(chat).map((p) => p.path)) !==
+      JSON.stringify(clips.map((p) => p.path))
+  )
+    return;
   const job = {
     chat,
     prompt,
     images: clips.filter((c) => c.mime.startsWith("image/")).map((c) => c.path),
-    ...runOptions(S.settings, S.chat.provider, S.chat),
+    ...options,
     plan: S.plan,
   };
   const queued =
     S.active.includes(chat) || starting.has(chat) || draining.has(chat);
   if (queued) {
-    enqueue(chat, job);
+    composerUI.enqueue(chat, job);
   } else {
     S.active.push(chat);
   }
   localStorage.removeItem("draft." + chat);
-  clearParts(chat, clips);
+  composerUI.clearParts(chat, clips);
   composer();
   try {
     if (queued) {
@@ -939,7 +969,7 @@ async function send(forceQueue = false) {
       );
       localStorage.setItem(
         "clips." + chat,
-        JSON.stringify([...clips, ...parts(chat)]),
+        JSON.stringify([...clips, ...composerUI.parts(chat)]),
       );
       composer();
     }
@@ -948,13 +978,14 @@ async function send(forceQueue = false) {
 }
 const draining = new Set();
 async function drainQueue(chat) {
-  const root = S.chats.find((c) => c.id === chat)?.root;
-  if (archiving.has(S.roots.find((r) => r.id === root)?.space)) return;
+  if (!composerUI) return;
+  const owner = S.chats.find((c) => c.id === chat);
+  if (archiving.has(S.roots.find((r) => r.id === owner?.root)?.space)) return;
   if (draining.has(chat) || starting.has(chat)) return;
   draining.add(chat);
   try {
     while (!(await call("active")).includes(chat)) {
-      const next = takeNext(chat);
+      const next = composerUI.takeNext(chat, owner?.provider);
       if (!next) break;
       try {
         await startTurn(next);
@@ -1415,21 +1446,22 @@ async function act(a, el) {
       f.accept =
         "image/png,image/jpeg,image/gif,image/webp,text/plain,.md,.txt";
       f.onchange = () => {
-        for (const file of f.files) addFile(S, file, composer).catch(toast);
+        for (const file of f.files)
+          composerUI.addFile(S, file, composer).catch(toast);
       };
       f.click();
       return;
     }
     case "remove-clip":
-      removePart(S.chat.id, path);
+      composerUI.removePart(S.chat.id, path);
       composer();
       $("#prompt")?.focus();
       return;
     case "resume-queue":
-      resumeQueue(S.chat.id);
+      composerUI.resumeQueue(S.chat.id);
       return drainQueue(S.chat.id);
     case "clear-queue":
-      discardQueue(S.chat.id);
+      composerUI.discardQueue(S.chat.id);
       composer();
       return;
     case "artifact-open":
@@ -1497,37 +1529,8 @@ async function act(a, el) {
     case "pick-path":
       return inputPrompt("@" + path);
     case "agent-options": {
-      const chat = S.chat;
-      if (!chat || !el) return;
-      const { openModelPicker } = await import("./model-picker.js");
-      const anchor = () =>
-        S.screen === "chat" &&
-        S.chat?.id === chat.id &&
-        $("#composer .model-control");
-      if (!anchor()) return;
-      return openModelPicker({
-        trigger: anchor(),
-        resolveAnchor: anchor,
-        returnToDraft: () => {
-          if (anchor()) $("#prompt")?.focus();
-        },
-        provider: chat.provider,
-        selection: chat,
-        chats: S.chats,
-        settings: S.settings,
-        async change(_, options) {
-          await call("chat_model", { chat: chat.id, options });
-          const saved = S.chats.find((c) => c.id === chat.id);
-          if (saved) Object.assign(saved, options);
-          const button = anchor();
-          if (button) {
-            button.innerHTML = modelCaption(S.settings, chat.provider, options);
-            button.closest(".composer-box").dataset.ultra =
-              runOptions(S.settings, chat.provider, options).effort === "ultra";
-          }
-        },
-        terminal: () => act("agent-terminal").catch(toast),
-      });
+      const { openChatPicker } = await import("./model-picker.js");
+      return openChatPicker(S, editPresets, () => act("agent-terminal"));
     }
     case "term-menu":
       if (!S.root) return;
@@ -1743,6 +1746,7 @@ async function act(a, el) {
       return showFile("diff", path, { scope: "commit", commit: id });
   }
 }
+installChoiceFields();
 $("#file-filter").oninput = (e) => {
   S.tree.filter = e.currentTarget.value;
   inspector(S).catch(toast);
@@ -1773,8 +1777,19 @@ document.addEventListener("contextmenu", (e) => {
 });
 document.addEventListener("change", (e) => {
   if (e.target.id === "diff-scope") {
-    S.file.scope = e.target.value;
-    render().catch(toast);
+    const file = S.file,
+      restore = document.activeElement === e.target;
+    file.scope = e.target.value;
+    render()
+      .then(() => {
+        if (
+          restore &&
+          S.file === file &&
+          document.activeElement === document.body
+        )
+          $("#diff-scope")?.focus({ preventScroll: true });
+      })
+      .catch(toast);
   }
 });
 $("#dialog").addEventListener("click", (e) => {
@@ -1892,7 +1907,10 @@ async function boot() {
     listen("menu-action", ({ payload }) => {
       if (payload === "check-updates") return void checkUpdates();
       if (
-        ($("#project-picker").open || $("#dialog").open) &&
+        ($("#project-picker").open ||
+          $("#dialog").open ||
+          $("#model-picker")?.open ||
+          $("#choice-menu")?.open) &&
         !payload.startsWith("zoom-")
       )
         return;
@@ -1971,6 +1989,8 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (
+    $("#model-picker")?.open ||
+    $("#choice-menu")?.open ||
     experience?.key(e) ||
     experience?.open() ||
     $("#dialog").open ||

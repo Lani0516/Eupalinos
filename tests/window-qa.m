@@ -57,3 +57,39 @@ bool qa_traffic_lights(double *frames) {
     }
     return false;
 }
+
+// Route a mouse event through this test window's AppKit and WebKit hit testing.
+int qa_mouse_event(int phase, double x, double y) {
+    static NSView *pressedView;
+    static NSInteger number;
+    for (NSWindow *window in NSApp.windows) {
+        WKWebView *web = findWebView(window.contentView);
+        if (!web || !window.visible) continue;
+        // This isolated QA window receives its gestures directly below. Let physical
+        // clicks pass through it, and inject only while the physical button is up:
+        // WebKit samples the system button mask when it constructs a PointerEvent.
+        window.ignoresMouseEvents = YES;
+        if (NSEvent.pressedMouseButtons & 1) return 0;
+        double zoom = web.pageZoom;
+        NSPoint point = NSMakePoint(x * zoom, web.isFlipped ? y * zoom : NSHeight(web.bounds) - y * zoom);
+        if (!NSPointInRect(point, web.bounds) || phase < 0 || phase > 2) return -1;
+        NSPoint location = [web convertPoint:point toView:nil];
+        if (phase == 0) {
+            [window makeKeyAndOrderFront:nil];
+            NSView *content = window.contentView;
+            pressedView = [content hitTest:[content.superview convertPoint:location fromView:nil]];
+            if (pressedView != web && ![pressedView isDescendantOf:web]) { pressedView = nil; return -1; }
+            number++;
+        }
+        if (!pressedView) return -1;
+        NSEventType types[] = {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged, NSEventTypeLeftMouseUp};
+        NSEvent *event = [NSEvent mouseEventWithType:types[phase] location:location modifierFlags:0
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+            context:nil eventNumber:number clickCount:1 pressure:phase == 2 ? 0 : 1];
+        if (phase == 0) [pressedView mouseDown:event];
+        else if (phase == 1) [pressedView mouseDragged:event];
+        else { [pressedView mouseUp:event]; pressedView = nil; }
+        return 1;
+    }
+    return -1;
+}

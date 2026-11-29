@@ -1,335 +1,568 @@
-import { agentLogo, call, esc, icon, providers, toast } from "./common.js";
-import { L, t } from "./locale.js";
 import {
-  choiceRow,
-  closePicker,
-  listKeys,
-  searchField,
-  showPicker,
-} from "./picker.js";
-import { defaultsFor, effortName, runOptions } from "./model-choice.js";
+  $,
+  call,
+  modal,
+  agentLogo,
+  esc,
+  icon,
+  providers,
+  toast,
+} from "./common.js";
+import { L, t } from "./locale.js";
+import { bindModelDrag, grip, movePreset } from "./model-order.js";
+import {
+  catalog,
+  hasCatalog,
+  chooseModel,
+  resolveChoice,
+  liveChoice,
+  modelInfo,
+  validModelId,
+} from "./model-catalog.js";
+import {
+  bindModelField,
+  modelField,
+  newChoice,
+  paintModelChoice,
+  effortName,
+  optionSummary,
+  optionsFor,
+  presets,
+  updatePresets,
+  speedName,
+  titleFor,
+} from "./model-choice.js";
 
-const normalEfforts = ["low", "medium", "high", "xhigh"];
 const normalize = (s) => s.toLocaleLowerCase().replace(/[\s_.-]+/g, "");
-let catalog,
-  checkedAt = 0;
-function models() {
-  if (!catalog || Date.now() - checkedAt > 60000) {
-    checkedAt = Date.now();
-    catalog = call("model_catalog").catch(() => {
-      catalog = null;
-      return [];
-    });
-  }
-  return catalog;
-}
+const row = (
+  key,
+  value,
+  label,
+  { mark = "", detail = "", checked, disabled = false } = {},
+) =>
+  `<button type="button" class="model-row" ${disabled ? "disabled" : ""} data-${key}="${esc(value)}" ${checked === undefined ? "" : `aria-pressed="${checked}"`}>${mark}<span>${esc(label)}</span>${detail ? `<small>${esc(detail)}</small>` : ""}${checked ? icon("Check", 15) : ""}</button>`;
+
 export function openModelPicker({
-  trigger,
-  settings,
-  provider,
-  selection = {},
-  chats,
+  anchor,
+  state,
+  choice,
   allowProvider = false,
-  above = true,
   change,
+  manage,
   terminal,
-  resolveAnchor,
-  returnToDraft,
+  returnFocus,
+  rootId,
 }) {
-  if (trigger.getAttribute("aria-expanded") === "true")
-    return closePicker(true);
-  const panel = document.createElement("section");
+  const trigger = anchor();
+  if (!trigger || document.querySelector("#model-picker[open]")) return;
+  // A second modal owns its hit-test area even where it extends outside the draft dialog.
+  // In particular, WebKit can move focus to the parent between mouse-down and click.
+  const panel = document.createElement("dialog");
   panel.id = "model-picker";
-  panel.className = "choice-panel model-picker";
-  panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", L("Model options", "模型選項"));
-  let page = "models",
-    catalogRows = [],
-    loading = true;
-  let current = {
-    model: selection.model ?? null,
-    effort: selection.effort ?? null,
-    fast: !!selection.fast,
-  };
-  let busy = false;
-  const defaults = () => defaultsFor(settings, provider);
-  const effective = () => runOptions(settings, provider, current);
-  const info = () =>
-    provider === "codex" && catalogRows.find((m) => m.id === effective().model);
-  const key = (kind, value) => `data-${kind}="${esc(value)}"`;
-  const control = (action, label, end, glyph) =>
-    `<button class="model-setting" data-model-action="${action}" type="button">${glyph === "agent" ? agentLogo(provider) : icon(glyph, 15)}<span>${esc(label)}</span>${end}</button>`;
-  const chevron = icon("ChevronRight", 14);
-  const inherited = () => L("Use default", "沿用預設");
-  function results() {
-    const search = panel.querySelector("input"),
-      list = panel.querySelector(".choice-list");
-    const query = search.value.trim();
-    const q = normalize(query);
-    let rows;
-    if (page === "providers") {
-      rows = Object.entries(providers)
-        .filter(([id, name]) => normalize(id + name).includes(q))
-        .map(([id, name]) =>
-          choiceRow(key("agent", id), name, {
-            mark: agentLogo(id),
-            checked: provider === id,
-          }),
-        );
-    } else if (page === "efforts") {
-      const efforts = info()?.efforts ?? normalEfforts;
-      rows = ["", ...efforts]
-        .filter((v) => normalize(v + effortName(v)).includes(q))
-        .map((v) =>
-          choiceRow(key("effort", v), effortName(v), {
-            checked: v === (current.effort ?? (defaults().effort ? null : "")),
-          }),
-        );
-      if (
-        defaults().effort &&
-        (!q || normalize(inherited()).includes(q)) &&
-        efforts.includes(defaults().effort)
-      )
-        rows.unshift(
-          choiceRow("data-effort-default", inherited(), {
-            detail: effortName(defaults().effort),
-            checked: current.effort === null,
-          }),
-        );
-    } else {
-      const known = new Map(
-        (provider === "codex" ? catalogRows : []).map((m) => [m.id, m.label]),
-      );
-      for (const id of [
-        effective().model,
-        defaults().model,
-        ...chats.filter((c) => c.provider === provider).map((c) => c.model),
-      ]) {
-        if (id && !known.has(id)) known.set(id, id);
-      }
-      const available = [...known].filter(([id, label]) =>
-        normalize(id + " " + label).includes(q),
-      );
-      available.sort(
-        ([a], [b]) => Number(b === current.model) - Number(a === current.model),
-      );
-      rows = available.map(([id, label]) =>
-        choiceRow(key("model", id), label, {
-          mark: agentLogo(provider),
-          detail:
-            id === effective().model
-              ? [effective().effort && effortName(effective().effort)]
-                  .filter(Boolean)
-                  .join("")
-              : "",
-          suffix:
-            current.fast && id === effective().model ? icon("Zap", 13) : "",
-          checked: id === current.model,
-          title: id,
+  const parent = trigger.closest("dialog");
+  const abort = new AbortController();
+  let current = { ...choice },
+    items = [],
+    error = "",
+    loading = false,
+    page = "models",
+    request = 0,
+    busy = false;
+  const allPresets = () =>
+    presets(state.settings).filter(
+      (p) => allowProvider || p.provider === current.provider,
+    );
+  const managed = () => hasCatalog(current.provider);
+  const info = () => modelInfo(items, current.model);
+  const labelOf = (id) => titleFor(id, current.provider);
+  const matches = (text, q) => normalize(text).includes(normalize(q));
+  const selected = (p) =>
+    ["provider", "model", "effort", "speed"].every((k) => p[k] === current[k]);
+  let lastAnchor = trigger;
+  function position() {
+    const a = anchor();
+    if (!a?.isConnected || a.closest("[inert]") || (parent && !parent.open)) {
+      close(false);
+      return;
+    }
+    if (lastAnchor !== a) lastAnchor.setAttribute("aria-expanded", "false");
+    lastAnchor = a;
+    a.setAttribute("aria-expanded", "true");
+    a.setAttribute("aria-controls", panel.id);
+    const r = a.getBoundingClientRect(),
+      gap = 5,
+      margin = 8;
+    const above = r.top - gap - margin,
+      below = innerHeight - r.bottom - gap - margin;
+    const up = above >= 300 || above > below;
+    panel.style.maxHeight = Math.max(0, up ? above : below) + "px";
+    panel.style.left =
+      Math.max(
+        margin,
+        Math.min(r.left, innerWidth - panel.offsetWidth - margin),
+      ) + "px";
+    panel.style.top = up ? "auto" : r.bottom + gap + "px";
+    panel.style.bottom = up ? innerHeight - r.top + gap + "px" : "auto";
+  }
+  function close(restore = true) {
+    if (!panel.open) return;
+    abort.abort();
+    observer.disconnect();
+    lastAnchor.setAttribute("aria-expanded", "false");
+    lastAnchor.removeAttribute("aria-controls");
+    panel.close();
+    panel.remove();
+    if (restore) (returnFocus?.() || anchor())?.focus({ preventScroll: true });
+  }
+  let pressed = false,
+    refreshPending = false;
+  const observer = new MutationObserver(() => {
+    if (!lastAnchor.isConnected || (parent && !parent.open)) position();
+  });
+  const toolbar = () => {
+    const controls = [];
+    if (allowProvider)
+      controls.push(
+        row("page", "providers", t("Agent"), {
+          mark: agentLogo(current.provider),
+          detail: providers[current.provider],
         }),
       );
-      if (!q || normalize(inherited() + " " + t("CLI default")).includes(q))
-        rows.unshift(
-          choiceRow("data-model-default", inherited(), {
-            mark: icon("Cpu"),
-            detail: defaults().model || providers[provider],
-            checked: current.model === null,
-          }),
-        );
-      if (defaults().model && (!q || normalize(t("CLI default")).includes(q)))
-        rows.unshift(
-          choiceRow(key("model", ""), t("CLI default"), {
-            mark: icon("Cpu"),
-            checked: current.model === "",
-          }),
-        );
-      if (
-        query &&
-        !known.has(query) &&
-        !query.startsWith("-") &&
-        !/[\s\u0000-\u001f\u007f]/.test(query) &&
-        new TextEncoder().encode(query).length <= 256
-      )
+    if (info()?.efforts.length || current.effort)
+      controls.push(
+        row("page", "efforts", L("Effort", "推理強度"), {
+          mark: icon("SlidersHorizontal"),
+          detail: effortName(current.effort),
+        }),
+      );
+    if (info()?.speeds.length || current.speed)
+      controls.push(
+        row("page", "speeds", L("Speed", "速度"), {
+          mark: icon("Zap"),
+          detail: speedName(current.speed),
+        }),
+      );
+    return controls.join("");
+  };
+  function results() {
+    const query = panel.querySelector("input").value.trim();
+    const rows = [];
+    if (page === "efforts" || page === "speeds") {
+      const effort = page === "efforts";
+      const key = effort ? "effort" : "speed",
+        label = effort ? effortName : speedName;
+      for (const value of info()?.[page] || [])
+        if (matches(value + label(value), query))
+          rows.push(
+            row(key, value, label(value), { checked: current[key] === value }),
+          );
+    } else if (page === "providers") {
+      for (const [id, name] of Object.entries(providers))
+        if (matches(name + id, query))
+          rows.push(
+            row("provider", id, name, {
+              mark: agentLogo(id),
+              checked: current.provider === id,
+            }),
+          );
+    } else {
+      const saved = allPresets();
+      for (const p of saved) {
+        const metadata =
+          p.provider === current.provider && modelInfo(items, p.model);
+        const shown = metadata
+          ? {
+              ...p,
+              effort: p.effort || metadata.defaultEffort,
+              speed: p.speed || "standard",
+            }
+          : p;
+        const unavailable =
+          managed() &&
+          p.provider === current.provider &&
+          !loading &&
+          items.length > 0 &&
+          (!metadata ||
+            (p.effort && !metadata.efforts.includes(p.effort)) ||
+            (p.speed && !metadata.speeds.includes(p.speed)));
+        const label = titleFor(p.model, p.provider);
+        if (
+          matches(
+            [p.model, label, optionSummary(shown), p.provider].join(" "),
+            query,
+          )
+        )
+          rows.push(
+            row("preset", p.id, label, {
+              mark: grip() + agentLogo(p.provider),
+              detail: unavailable
+                ? L("Unavailable", "已不可用")
+                : optionSummary(shown),
+              disabled: unavailable,
+              checked: selected(shown),
+            }),
+          );
+      }
+      if (!saved.length || query || page === "catalog") {
+        const known = new Map(items.map((m) => [m.id, m.label]));
+        if (!managed())
+          for (const id of [
+            current.model,
+            state.settings["model_" + current.provider],
+            ...state.chats
+              .filter((c) => c.provider === current.provider)
+              .map((c) => c.model),
+          ])
+            if (id && !known.has(id)) known.set(id, labelOf(id));
+        for (const [id, label] of known) {
+          if (matches(id + " " + label, query))
+            rows.push(
+              row("model", id, label, {
+                mark: agentLogo(current.provider),
+                checked: id === current.model && !saved.some(selected),
+              }),
+            );
+        }
+        if (!managed() && validModelId(query) && !known.has(query))
+          rows.push(
+            row("model", query, query, {
+              mark: icon("Plus"),
+              detail: L("Use model ID", "使用模型 ID"),
+            }),
+          );
+        if (!managed() && !query)
+          rows.push(
+            row("model", "", t("CLI default"), {
+              mark: icon("Cpu"),
+              checked: !current.model,
+            }),
+          );
+      }
+      if (saved.length && page === "models" && !query)
         rows.push(
-          choiceRow(key("model", query), query, {
-            mark: icon("Plus"),
-            detail: L("Use model ID", "使用模型 ID"),
+          row("page", "catalog", L("Browse models", "瀏覽模型"), {
+            mark: icon("Search"),
           }),
         );
-      if (!query && loading && provider === "codex")
+      if (loading && (!saved.length || page === "catalog" || query))
         rows.push(
           `<p role="status">${L("Loading models…", "正在載入模型⋯")}</p>`,
         );
+      if (error)
+        rows.push(`<p role="status" title="${esc(error)}">${esc(error)}</p>`);
     }
-    list.innerHTML =
+    const refresh = panel.querySelector("[data-retry]");
+    if (refresh) {
+      refresh.disabled = loading;
+      refresh.setAttribute("aria-busy", String(loading));
+    }
+    panel.querySelector(".model-results").innerHTML =
       rows.join("") || `<p role="status">${t("No matches.")}</p>`;
+    panel.querySelector(".model-controls").innerHTML = [
+      "models",
+      "catalog",
+    ].includes(page)
+      ? toolbar()
+      : "";
   }
-  function draw(focus = true) {
-    const root = page === "models",
-      details = info();
-    const label =
-      page === "providers"
-        ? L("Search agents", "搜尋代理")
-        : page === "efforts"
-          ? L("Search effort levels", "搜尋推理強度")
-          : L("Search models or enter an ID", "搜尋模型或輸入 ID");
-    const heading = root
-      ? ""
-      : `<button class="model-back" type="button" data-model-action="back">${icon("ArrowLeft", 14)}${page === "providers" ? t("Agent") : L("Reasoning effort", "推理強度")}</button>`;
-    let controls = "";
-    if (root) {
-      if (allowProvider)
-        controls += control(
-          "providers",
-          t("Agent"),
-          `<small>${esc(providers[provider])}</small>${chevron}`,
-          "agent",
-        );
-      if (provider === "codex" && (!details || details.efforts.length))
-        controls += control(
-          "efforts",
-          L("Effort", "推理強度"),
-          `<small>${effortName(effective().effort)}</small>${chevron}`,
-          "SlidersHorizontal",
-        );
-      if (details?.fast)
-        controls += `<button class="model-setting" type="button" data-model-action="fast" role="switch" aria-checked="${current.fast}" title="${L("Request priority service for this chat. May increase usage.", "為此聊天要求優先服務，可能會提高用量。")}">${icon("Zap", 15)}<span>${L("Prefer Fast", "優先使用 Fast")}</span><kbd>⇧⌘F</kbd><i class="picker-switch"></i></button>`;
-    }
-    const cycle =
-      provider === "codex" && (!details || details.efforts.length)
-        ? `<button type="button" data-model-action="cycle"><kbd>⇧⌘/</kbd>${L("Cycle effort", "切換強度")}</button>`
-        : "";
-    panel.innerHTML = `${heading}${searchField(label)}<div class="choice-list" aria-label="${label}"></div>${controls ? `<div class="choice-actions">${controls}</div>` : ""}${root ? `<div class="model-foot"><span>${allowProvider ? t("New chat") : L("This chat", "目前聊天")}</span>${cycle}${terminal ? `<button type="button" data-model-action="terminal">${icon("SquareTerminal", 14)}${t("Interactive agent CLI")}</button>` : ""}</div>` : ""}`;
+  function draw() {
+    const root = page === "models";
+    const findModel = managed()
+      ? L("Search models", "搜尋模型")
+      : L("Search models or enter an ID", "搜尋模型或輸入 ID");
+    const searchLabel = {
+      models: findModel,
+      catalog: findModel,
+      providers: L("Search agents", "搜尋代理"),
+      efforts: L("Choose effort", "選擇推理強度"),
+      speeds: L("Choose speed", "選擇速度"),
+    }[page];
+    panel.innerHTML = `${!root ? row("page", "models", t("Back"), { mark: icon("ArrowLeft", 14) }) : ""}<label class="model-search">${icon("Search", 16)}<input autofocus type="search" aria-label="${searchLabel}" placeholder="${searchLabel}" spellcheck="false" autocomplete="off"></label><div class="model-results"></div><div class="model-controls"></div>${root || page === "catalog" ? `<div class="model-foot">${managed() ? `<button type="button" data-retry title="${t("Refresh")}">${icon("RefreshCw", 14)}${t("Refresh")}</button>` : ""}<button type="button" data-manage>${icon("Settings2", 14)}${L("Edit presets", "編輯預設模型")}</button>${terminal ? `<button type="button" data-terminal>${icon("SquareTerminal", 14)}${t("Interactive agent CLI")}</button>` : ""}</div>` : ""}`;
     const input = panel.querySelector("input");
     input.oninput = results;
     results();
-    if (focus) input.focus({ preventScroll: true });
+    if (panel.open) {
+      position();
+      input.focus({ preventScroll: true });
+    }
   }
-  async function apply(nextProvider, next, returnPage) {
+  async function fetchModels(refresh = false) {
+    const generation = ++request;
+    loading = true;
+    error = "";
+    items = [];
+    results();
+    try {
+      const models = await catalog(current.provider, state.settings, {
+        refresh,
+        root: rootId,
+      });
+      if (generation === request) {
+        items = models;
+        if (managed()) {
+          try {
+            current = resolveChoice(current, models);
+          } catch (e) {
+            error = String(e);
+          }
+        }
+      }
+    } catch (err) {
+      if (generation === request) error = String(err);
+    }
+    if (generation === request && panel.open) {
+      loading = false;
+      if (pressed) refreshPending = true;
+      else {
+        results();
+        position();
+      }
+    }
+  }
+  async function apply(next, keepOpen = false) {
     if (busy) return;
     busy = true;
     try {
-      await change(nextProvider, next);
-      provider = nextProvider;
-      current = next;
-      if (!panel.isConnected) return;
-      if (returnPage) {
+      if (keepOpen && current.provider !== next.provider) {
+        // A retired saved model must still leave this provider's catalog browsable.
+        current = next;
+        items = [];
         page = "models";
         draw();
-      } else {
-        closePicker(true);
-        returnToDraft?.();
+        await fetchModels();
+        if (panel.open && !error) await change(current);
+        return;
       }
+      next = await liveChoice(state.settings, next, rootId);
+      await change(next);
+      current = next;
+      if (!panel.open) return;
+      if (!keepOpen) return close();
+      page = "models";
+      draw();
     } catch (e) {
-      toast(e);
+      const problem =
+        panel.querySelector("[role=alert]") ||
+        panel.appendChild(document.createElement("p"));
+      problem.setAttribute("role", "alert");
+      problem.textContent = String(e);
     } finally {
       busy = false;
     }
   }
+  let backdropDown = false;
+  function outside(e) {
+    const r = panel.getBoundingClientRect();
+    return (
+      e.target === panel &&
+      (e.clientX < r.left ||
+        e.clientX >= r.right ||
+        e.clientY < r.top ||
+        e.clientY >= r.bottom)
+    );
+  }
+  panel.onpointerdown = (e) => {
+    backdropDown = outside(e);
+    pressed = !backdropDown;
+  };
+  const endPress = () => {
+    pressed = false;
+    if (refreshPending) {
+      refreshPending = false;
+      setTimeout(() => {
+        if (panel.open) {
+          results();
+          position();
+        }
+      }, 0);
+    }
+  };
+  panel.addEventListener("click", endPress);
+  panel.addEventListener("pointercancel", endPress);
+  panel.addEventListener("pointerup", () => {
+    setTimeout(() => {
+      if (pressed) endPress();
+    }, 0);
+  });
+  bindModelDrag(
+    panel,
+    "[data-preset]",
+    "[data-preset]",
+    () => panel.querySelector(".model-results"),
+    (item, target) => {
+      updatePresets(state, (all) =>
+        movePreset(
+          all,
+          item.dataset.preset,
+          all.findIndex((p) => p.id === target.dataset.preset),
+        ),
+      )
+        .then(() => {
+          if (panel.open) results();
+        })
+        .catch(toast);
+    },
+  );
   panel.onclick = (e) => {
+    if (backdropDown && outside(e)) return close(false);
     const b = e.target.closest("button");
     if (!b || busy) return;
-    const data = b.dataset;
-    if (data.modelAction === "terminal") {
-      closePicker();
-      terminal();
+    const d = b.dataset;
+    if ("page" in d) {
+      page = d.page;
+      return draw();
+    }
+    if ("retry" in d) return fetchModels(true);
+    if ("manage" in d || "terminal" in d) {
+      close(false);
+      Promise.resolve("manage" in d ? manage() : terminal()).catch(toast);
       return;
     }
-    if (data.modelAction === "cycle") {
-      const choices = ["", ...(info()?.efforts ?? normalEfforts)];
-      const effort =
-        choices[(choices.indexOf(effective().effort) + 1) % choices.length];
-      return apply(provider, { ...current, effort }, true);
-    }
-    if (data.modelAction === "fast")
-      return apply(provider, { ...current, fast: !current.fast }, true);
-    if (data.modelAction) {
-      page = data.modelAction === "back" ? "models" : data.modelAction;
-      draw();
-      return;
-    }
-    if ("agent" in data)
+    if ("provider" in d)
       return apply(
-        data.agent,
-        data.agent === provider
-          ? current
-          : { model: null, effort: null, fast: false },
+        { provider: d.provider, ...optionsFor(state.settings, d.provider) },
         true,
       );
-    if ("effort" in data || "effortDefault" in data)
-      return apply(
-        provider,
-        { ...current, effort: data.effort ?? null },
-        false,
-      );
-    if ("model" in data || "modelDefault" in data) {
-      const model = data.model ?? null;
-      const entry =
-        provider === "codex" &&
-        catalogRows.find((m) => m.id === (model ?? defaults().model));
-      const effort =
-        entry &&
-        !entry.efforts.includes(effective().effort) &&
-        effective().effort
-          ? ""
-          : current.effort;
-      return apply(
-        provider,
-        { model, effort, fast: !!entry?.fast && current.fast },
-        false,
-      );
+    if ("preset" in d) {
+      const p = allPresets().find((p) => p.id === d.preset);
+      if (p)
+        return apply({
+          provider: p.provider,
+          ...optionsFor(state.settings, p.provider, p),
+        });
     }
+    if ("model" in d) {
+      const m = modelInfo(items, d.model);
+      if (managed()) {
+        if (m) return apply(chooseModel(current, m));
+        return;
+      }
+      return apply({ ...current, model: d.model, effort: "", speed: "" });
+    }
+    if ("effort" in d) return apply({ ...current, effort: d.effort }, true);
+    if ("speed" in d) return apply({ ...current, speed: d.speed }, true);
+  };
+  panel.oncancel = (e) => {
+    e.preventDefault();
+    close();
   };
   panel.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if (
-      page === "models" &&
-      e.metaKey &&
-      e.shiftKey &&
-      !e.ctrlKey &&
-      !e.altKey
-    ) {
-      const action =
-        e.code === "Slash" || e.key === "?"
-          ? "cycle"
-          : e.key.toLowerCase() === "f"
-            ? "fast"
-            : "";
-      const button =
-        action && panel.querySelector(`[data-model-action="${action}"]`);
-      if (button) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!e.repeat) button.click();
-        return;
-      }
-    }
-    if (page !== "models" && e.key === "Escape") {
-      e.preventDefault();
+    if (e.key === "Escape") {
       e.stopPropagation();
-      page = "models";
-      draw();
-      return;
+      e.preventDefault();
+      return close();
     }
-    const rowSelector =
-      e.key === "Enter"
-        ? ".choice-list button"
-        : ".choice-list button,.choice-actions button,.model-foot button";
-    listKeys(e, panel.querySelector("input"), [
-      ...panel.querySelectorAll(rowSelector),
-    ]);
-  };
-  draw(false);
-  showPicker(trigger, panel, { above, resolveAnchor, remove: true });
-  models().then((items) => {
-    catalogRows = items;
-    loading = false;
-    if (!panel.isConnected || page !== "models") return;
+    if (e.metaKey && e.shiftKey && !e.altKey && !e.ctrlKey) {
+      const key =
+        e.code === "Slash" || e.key === "?"
+          ? "effort"
+          : e.key.toLowerCase() === "f"
+            ? "speed"
+            : "";
+      const values =
+        key === "effort"
+          ? info()?.efforts
+          : key === "speed"
+            ? info()?.speeds
+            : null;
+      if (!values?.length) return;
+      e.preventDefault();
+      return apply(
+        {
+          ...current,
+          [key]: values[(values.indexOf(current[key]) + 1) % values.length],
+        },
+        true,
+      );
+    }
     const input = panel.querySelector("input");
-    const query = input.value;
-    const focused = document.activeElement;
-    if (focused === input && !query) draw();
-    else if (!query && !panel.contains(focused)) draw(false);
-    else results();
+    const rows = [
+      ...panel.querySelectorAll(
+        ".model-results button:not(:disabled),.model-controls button:not(:disabled),.model-foot button:not(:disabled)",
+      ),
+    ];
+    if (e.key === "Enter" && e.target === input) {
+      e.preventDefault();
+      if (!e.repeat) rows[0]?.click();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const order = [input, ...rows],
+        idx = order.indexOf(e.target);
+      order[
+        (idx + (e.key === "ArrowDown" ? 1 : -1) + order.length) % order.length
+      ].focus();
+    }
+  };
+  draw();
+  document.body.append(panel);
+  panel.showModal();
+  position();
+  observer.observe(document.body, { childList: true, subtree: true });
+  parent?.addEventListener(
+    "close",
+    () => {
+      if (!parent.open) close(false);
+    },
+    { signal: abort.signal },
+  );
+  window.addEventListener("resize", position, { signal: abort.signal });
+  fetchModels();
+}
+
+export function openNewChat(state, manage, enter) {
+  const root = state.root,
+    space = state.space;
+  if (!root) throw Error(t("Open a workspace first"));
+  const initial = newChoice(state.settings, state.chat?.provider);
+  const d = modal(
+    "New chat",
+    modelField(initial),
+    async () => {
+      const options = await selection();
+      const id = await call("new_chat", {
+        root: root.id,
+        provider: options.provider,
+        options,
+      });
+      d.close();
+      await enter(space.id, root.id, id);
+    },
+    "Start chat",
+  );
+  const selection = bindModelField(
+    d.querySelector("form"),
+    initial,
+    state,
+    manage,
+    root.id,
+  );
+}
+export function openChatPicker(state, manage, terminal) {
+  const chat = state.chat;
+  if (!chat) return;
+  const anchor = () =>
+    state.screen === "chat" &&
+    state.chat?.id === chat.id &&
+    $("#composer .model-control");
+  openModelPicker({
+    anchor,
+    state,
+    rootId: chat.root,
+    choice: {
+      provider: chat.provider,
+      ...optionsFor(state.settings, chat.provider, chat),
+    },
+    async change(next) {
+      await call("chat_model", { chat: chat.id, options: next });
+      const saved = state.chats.find((c) => c.id === chat.id);
+      if (saved) Object.assign(saved, next);
+      const button = anchor();
+      if (button) paintModelChoice(button, next);
+    },
+    returnFocus: () => anchor() && $("#prompt"),
+    manage,
+    terminal,
   });
 }

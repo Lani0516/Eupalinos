@@ -140,6 +140,14 @@ export function showPicker(
   active = { panel, close };
   position();
   observer.observe(host, { childList: true, subtree: true });
+  // WebKit can focus the parent dialog before delivering a button's click.
+  // Keep focus in the menu throughout a mouse selection, including rows
+  // drawn beyond the dialog bounds. Keyboard navigation still moves focus.
+  if (dialog)
+    listen(panel, "mousedown", (event) => {
+      if (event.button === 0 && event.target.closest("button"))
+        event.preventDefault();
+    });
   const outside = (e) => {
     if (!panel.contains(e.target) && !anchor.contains(e.target)) close(false);
   };

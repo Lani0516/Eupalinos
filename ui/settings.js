@@ -1,3 +1,4 @@
+import { choiceField } from "./choice-field.js";
 import { agentLogo, $, esc, icon, call, providers, toast } from "./common.js";
 import { checkUpdates, updateStatus } from "./updates.js";
 import { L, t } from "./locale.js";
@@ -12,6 +13,10 @@ import {
   refreshIdentity,
   observeIdentity,
 } from "./identity.js";
+
+import { hasCatalog } from "./model-catalog.js";
+import { mountModelPresets } from "./model-presets.js";
+import { updatePresets } from "./model-choice.js";
 
 const pages = [
   [
@@ -70,17 +75,10 @@ const command = (id, label, glyph = "", extra = "") =>
 function line(title, desc, control, hint = "") {
   return `<div class="pref-row"><div class="pref-copy"><h3>${esc(title)}</h3>${desc ? `<p>${esc(desc)}</p>` : ""}${hint ? `<small>${esc(hint)}</small>` : ""}</div><div class="pref-control">${control}</div></div>`;
 }
-const opts = (pairs, value) =>
-  pairs
-    .map(
-      ([key, label]) =>
-        `<option value="${attr(key)}" ${String(value) === key ? "selected" : ""}>${esc(label)}</option>`,
-    )
-    .join("");
 const toggle = (key, value, label) =>
   `<button role="switch" aria-checked="${value}" aria-label="${attr(label)}" class="switch" data-toggle="${key}"><i></i></button>`;
-const select = (key, value, pairs, label) =>
-  `<span class="select-wrap"><select data-pref="${key}" aria-label="${attr(label)}">${opts(pairs, value)}</select>${icon("ChevronsUpDown", 13)}</span>`;
+const select = (pref, value, items, label) =>
+  choiceField({ pref, value, items, label });
 const input = (key, value, label, placeholder = "", area = false) =>
   area
     ? `<textarea data-pref="${key}" aria-label="${attr(label)}" rows="3" placeholder="${attr(placeholder)}">${esc(value || "")}</textarea>`
@@ -141,7 +139,8 @@ export function createSettings(ctx) {
     usage = null,
     feedback = "",
     serial = 0,
-    previousFocus = null;
+    previousFocus = null,
+    afterClose = null;
   const open = () => !!screen;
   const repository = () => s.repos.find((r) => r.id === page);
   const rp = (id, key) =>
@@ -400,6 +399,8 @@ export function createSettings(ctx) {
         return shortcuts(val("send_key", "enter"));
       case "models":
         return (
+          `<div class="model-presets"><p class="pref-note">${L("Available models, reasoning effort and speed", "可用模型、推理強度與速度")}</p></div>` +
+          `<h2 class="pref-section">${L("Defaults when the preset list is empty", "預設清單空白時使用")}</h2>` +
           form(
             "provider",
             L("Default agent", "預設代理"),
@@ -410,9 +411,10 @@ export function createSettings(ctx) {
             "codex",
             Object.entries(providers),
           ) +
-          `<h2 class="pref-section">${L("Model overrides", "自訂模型")}</h2><div class="pref-list">${Object.entries(
+          `<details class="model-overrides-other"><summary>${L("Other agent model overrides", "其他代理的自訂模型")}</summary><div class="pref-list">${Object.entries(
             providers,
           )
+            .filter(([k]) => !hasCatalog(k))
             .map(([k, n]) => {
               const model = val("model_" + k, s.settings.model || "");
               return `<details class="model-override"><summary><span>${agentLogo(k)}${n}</span><span data-model-value="${k}">${esc(model || t("CLI default"))}</span>${icon("ChevronDown", 14)}</summary>${line(
@@ -424,20 +426,7 @@ export function createSettings(ctx) {
                 input("model_" + k, model, n, t("CLI default")),
               )}</details>`;
             })
-            .join("")}</div>` +
-          form(
-            "effort",
-            L("Codex reasoning effort", "Codex 推理強度"),
-            "",
-            "",
-            [
-              ["", t("CLI default")],
-              ["low", L("Low", "低")],
-              ["medium", L("Medium", "中")],
-              ["high", L("High", "高")],
-              ["xhigh", L("Extra high", "極高")],
-            ],
-          )
+            .join("")}</div></details>`
         );
       case "artifacts":
         return (
@@ -775,6 +764,13 @@ export function createSettings(ctx) {
       return;
     }
     b.innerHTML = `<h1>${esc(pageTitle(page))}</h1>${content(page)}`;
+    const presetRoot = b.querySelector(".model-presets");
+    if (presetRoot)
+      mountModelPresets(presetRoot, s, (transform) => {
+        const write = writes.then(() => updatePresets(s, transform));
+        writes = write.catch(() => {});
+        return write;
+      });
     const filter = b.querySelector("#shortcut-filter");
     if (filter) {
       filter.value = shortcutQuery;
@@ -814,7 +810,8 @@ export function createSettings(ctx) {
       next === "guide" ? L("First-run guide", "初次使用導覽") : t("Settings"),
     );
   }
-  async function show(id = "general", repoTab = "Scripts") {
+  async function show(id = "general", repoTab = "Scripts", onReturn) {
+    if (!screen) afterClose = onReturn;
     if ($("#dialog").open) $("#dialog").close();
     activate("settings");
     page = id || "general";
@@ -859,6 +856,8 @@ export function createSettings(ctx) {
     if (previousFocus?.isConnected)
       previousFocus.focus({ preventScroll: true });
     previousFocus = null;
+    afterClose?.();
+    afterClose = null;
   }
   function choiceCards(key, items, selected) {
     return `<div class="theme-options">${items.map(([v, label]) => `<button type="button" data-choice="${key}" data-value="${v}" aria-pressed="${v === selected}" class="theme-sample ${v === selected ? "chosen" : ""}"><span aria-hidden="true" class="theme-preview sample-${v}"><b>Aa</b><i></i><span></span></span><span>${esc(label)} ${v === selected ? icon("Check", 14) : ""}</span></button>`).join("")}</div>`;

@@ -1,69 +1,138 @@
-import { agentLogo, esc, icon, providers, toast } from "./common.js";
-import { L, t } from "./locale.js";
+import { agentLogo, call, esc, icon, providers, toast } from "./common.js";
+import { hasCatalog, liveChoice } from "./model-catalog.js";
+import { L } from "./locale.js";
 
-export function defaultsFor(settings, provider) {
+export function presets(settings) {
+  if (!settings.model_presets) return [];
+  try {
+    const rows = JSON.parse(settings.model_presets);
+    return rows.filter(
+      (r) => r?.id && r.model && Object.hasOwn(providers, r.provider),
+    );
+  } catch {
+    return [];
+  }
+}
+let write = Promise.resolve();
+export function updatePresets(state, transform) {
+  write = write
+    .catch(() => {})
+    .then(async () => {
+      const all = presets(state.settings);
+      transform(all);
+      const value = JSON.stringify(all);
+      await call("setting", { key: "model_presets", value });
+      state.settings.model_presets = value;
+    });
+  return write;
+}
+export function optionsFor(settings, provider, choice = {}) {
   return {
-    model: settings["model_" + provider] ?? settings.model ?? "",
-    effort: provider === "codex" ? settings.effort || "" : "",
+    model:
+      choice.model ?? settings["model_" + provider] ?? settings.model ?? "",
+    effort:
+      choice.effort ?? (provider === "codex" ? settings.effort || "" : ""),
+    speed: choice.speed ?? (choice.fast ? "fast" : ""),
   };
 }
-export function runOptions(settings, provider, selection = {}) {
-  const defaults = defaultsFor(settings, provider);
-  return {
-    model: selection.model ?? defaults.model,
-    effort: provider === "codex" ? (selection.effort ?? defaults.effort) : "",
-    fast: provider === "codex" && !!selection.fast,
-  };
+export function newChoice(settings, fallback) {
+  const first = presets(settings)[0];
+  const provider = first?.provider || fallback || settings.provider || "codex";
+  return { provider, ...optionsFor(settings, provider, first ?? {}) };
 }
-export function effortName(value) {
+export function effortName(level) {
   const names = {
-    minimal: ["Minimal", "最低"],
     none: ["None", "無"],
-    low: ["Low", "低"],
-    medium: ["Medium", "中"],
+    minimal: ["Minimal", "最低"],
+    low: ["Low", "輕度"],
+    medium: ["Medium", "中等"],
     high: ["High", "高"],
     xhigh: ["Extra high", "極高"],
-    max: ["Max", "最高"],
+    max: ["Max", "Max"],
     ultra: ["Ultra", "Ultra"],
   };
-  return names[value] ? L(...names[value]) : t("CLI default");
+  return Object.hasOwn(names, level) ? L(...names[level]) : level || "";
 }
-export function modelCaption(settings, provider, selection) {
-  const { model, effort, fast } = runOptions(settings, provider, selection);
-  const label = model || providers[provider] || provider;
-  return `${agentLogo(provider)}<span class="model-name" title="${esc(label)}">${esc(label)}</span>${effort ? `<small>${esc(effortName(effort))}</small>` : ""}${fast ? icon("Zap", 13) : ""}${icon("ChevronDown", 12)}`;
-}
-
-export function modelField(settings, provider) {
-  return `<input type="hidden" name="provider" value="${esc(provider)}"><button type="button" class="workspace-select model-control" aria-label="${L("Choose agent and model", "選擇代理與模型")}" aria-haspopup="dialog" aria-expanded="false">${modelCaption(settings, provider)}</button>`;
-}
-export function bindModelField(form, { settings, chats }) {
-  const field = form.elements.provider;
-  const trigger = form.querySelector(".model-control");
-  let options = {};
-  const updateOutline = () =>
-    (form.dataset.ultra =
-      runOptions(settings, field.value, options).effort === "ultra");
-  updateOutline();
-  trigger.onclick = async () => {
-    const module = await import("./model-picker.js").catch(toast);
-    if (!module) return;
-    if (!form.isConnected || !form.closest("dialog")?.open) return;
-    module.openModelPicker({
-      trigger,
-      settings,
-      chats,
-      provider: field.value,
-      selection: options,
-      allowProvider: true,
-      returnToDraft: () => form.elements.draft?.focus(),
-      change(provider, next) {
-        field.value = provider;
-        options = next;
-        updateOutline();
-        trigger.innerHTML = modelCaption(settings, provider, options);
-      },
-    });
+export function speedName(speed) {
+  const names = {
+    standard: L("Standard", "標準"),
+    fast: "Fast",
+    ultrafast: "Ultrafast",
   };
-  return () => options;
+  return Object.hasOwn(names, speed) ? names[speed] : speed || "";
+}
+export function titleFor(model, provider) {
+  if (!model && hasCatalog(provider))
+    return L(
+      "Choose a " + providers[provider] + " model",
+      "選擇 " + providers[provider] + " 模型",
+    );
+  if (!model) return providers[provider] || provider;
+  if (/^gpt-[\d.]+-[\w]+$/.test(model)) {
+    const [, version, family] = model.split("-");
+    return `GPT-${version} ${family[0].toUpperCase() + family.slice(1)}`;
+  }
+  const claude = /^claude-(\w+)-(\d+)(?:-(\d+))?$/.exec(model);
+  return claude
+    ? `${claude[1][0].toUpperCase() + claude[1].slice(1)} ${claude[2]}${claude[3] ? "." + claude[3] : ""}`
+    : model;
+}
+export function optionSummary({ effort, speed }) {
+  return [effort && effortName(effort), speed && speedName(speed)]
+    .filter(Boolean)
+    .join(" · ");
+}
+export function modelCaption({ provider, model, effort, speed }) {
+  return `${agentLogo(provider)}<span class="model-name" title="${esc(model || providers[provider])}">${esc(titleFor(model, provider))}</span>${effort ? `<small>${esc(effortName(effort))}</small>` : ""}${speed ? `<small class="model-speed">${["fast", "ultrafast"].includes(speed) ? icon("Zap", 12) : ""}${esc(speedName(speed))}</small>` : ""}${icon("ChevronDown", 12)}`;
+}
+export function paintModelChoice(trigger, choice) {
+  trigger.innerHTML = modelCaption(choice);
+  const surface = trigger.closest(".composer-box, form");
+  if (surface) surface.dataset.ultra = String(choice.effort === "ultra");
+}
+export function modelField(choice) {
+  return `<input type="hidden" name="provider" value="${esc(choice.provider)}"><button type="button" class="workspace-select model-control" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Choose agent and model", "選擇代理與模型")}">${modelCaption(choice)}</button>`;
+}
+export function bindModelField(form, initial, state, manage, rootId) {
+  let current = initial;
+  const trigger = form.querySelector(".model-control");
+  form.dataset.ultra = String(initial.effort === "ultra");
+  if (hasCatalog(initial.provider))
+    liveChoice(state.settings, initial, rootId)
+      .then((next) => {
+        if (form.isConnected && current === initial) {
+          current = next;
+          paintModelChoice(trigger, next);
+        }
+      })
+      .catch((e) => {
+        if (form.isConnected && current === initial) trigger.title = String(e);
+      });
+  trigger.onclick = async () => {
+    try {
+      const { openModelPicker } = await import("./model-picker.js");
+      if (!form.closest("dialog")?.open) return;
+      openModelPicker({
+        anchor: () =>
+          form.isConnected && form.closest("dialog")?.open && trigger,
+        state,
+        rootId,
+        choice: current,
+        allowProvider: true,
+        manage,
+        change(next) {
+          trigger.removeAttribute("title");
+          current = next;
+          form.elements.provider.value = next.provider;
+          paintModelChoice(trigger, next);
+        },
+        returnFocus: () => form.elements.draft || trigger,
+      });
+    } catch (e) {
+      toast(e);
+    }
+  };
+  // An empty workspace or chat can still be created while signed out. Every
+  // actual turn resolves a concrete model before launching the agent.
+  return () => liveChoice(state.settings, current, rootId).catch(() => current);
 }

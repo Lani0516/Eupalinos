@@ -1,13 +1,29 @@
 #!/bin/sh
 # A deterministic Codex JSONL peer for desktop tests; no model or account needed.
 set -eu
+if [ "${1:-}" = "app-server" ]; then exec python3 "$(dirname "$0")/fixture-model-api.py" codex; fi
 prompt=$(cat)
 case "$prompt" in
+ *'"subtype":"initialize"'*)
+    exec python3 "$(dirname "$0")/fixture-model-api.py" claude ;;
+esac
+session=""
+previous=""
+for token do
+    if [ "$token" = "-" ]; then session=$previous; fi
+    previous=$token
+done
+case "$prompt" in
+  "Check model options"|"Check resumed model options"|"Check a newly advertised effort")
+    echo '{"type":"thread.started","thread_id":"44444444-4444-4444-8444-444444444444"}'
+    # Echo exact argv to the isolated transcript so QA can check what reached the process.
+    python3 -c 'import json,sys; print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":json.dumps(sys.argv[1:])}}))' "$@"
+    exit 0 ;;
   "NAC workspace naming"*)
     test -z "$(git branch --show-current)"
     case "$prompt" in *'"branch_prefixes":["topic/","fix/"]'*) ;; *) exit 3;; esac
     case "$prompt" in
-      *'Brief fixture turn'*) case "$*" in *'service_tier="priority"'*'model_reasoning_effort="max"'*'--model fixture-standard'*) ;; *) exit 5;; esac;;
+      *'Brief fixture turn'*) case "$*" in *'model_reasoning_effort="max"'*'service_tier="fast"'*'--model fixture-standard'*) ;; *) exit 5;; esac;;
     esac
     echo '{"type":"thread.started","thread_id":"33333333-3333-4333-8333-333333333333"}'
     sleep 1
@@ -20,7 +36,7 @@ case "$prompt" in
 esac
 if [ "$prompt" = "Brief fixture turn" ]; then
     if [ "$(git branch --show-current)" = "topic/keyboard-navigation-2" ]; then
-        case "$*" in *'service_tier="priority"'*'model_reasoning_effort="max"'*"resume --json --model fixture-standard 33333333-3333-4333-8333-333333333333 -"*) ;; *) exit 4;; esac
+        case "$*" in *'model_reasoning_effort="max"'*'service_tier="fast"'*"resume --json --model fixture-standard 33333333-3333-4333-8333-333333333333 -"*) ;; *) exit 4;; esac
     fi
     sleep 1
     echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":700},"model_context_window":2000},"rate_limits":{"primary":{"used_percent":12}}}}'
@@ -37,7 +53,8 @@ if [ "$prompt" = "Hold this fixture turn" ]; then
     exit 0
 fi
 case "$*" in
-  *"resume --json 11111111-1111-4111-8111-111111111111 -"*)
+  *"resume --json "*)
+    [ "$session" = "11111111-1111-4111-8111-111111111111" ] || exit 2
     echo '{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"I found where the workspace selection resets. I’ll update the navigation file and check the diff."}}'
     echo '{"type":"item.started","item":{"type":"file_change","id":"edit","changes":[{"kind":"update","path":"src/navigation.ts"}]}}'
     printf '%s\n' 'export const activeWorkspace = "navigation";' > src/navigation.ts

@@ -313,7 +313,7 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
         params![chat, key, "New chat", provider],
     )
     .map_err(err)?;
-    crate::models::save(&tx, &chat, &v["options"])?;
+    crate::models::save(&tx, &chat, provider, &v["options"])?;
     tx.execute(
         "INSERT INTO root_storage VALUES(?,?)",
         params![

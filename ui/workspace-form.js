@@ -9,16 +9,15 @@ import {
   searchField,
   showPicker,
 } from "./picker.js";
-import { bindModelField, modelField } from "./model-choice.js";
+import { bindModelField, modelField, newChoice } from "./model-choice.js";
 
 export function openWorkspaceForm({
   repos,
   repoId,
   attachBranch,
+  state,
+  manageModels,
   startFrom,
-  defaultAgent,
-  settings,
-  chats,
   repoPrefs,
   addRepository,
   commandEnter,
@@ -30,7 +29,8 @@ export function openWorkspaceForm({
   const attaching = attachBranch !== undefined;
   const repoSelect = `<input type="hidden" name="repo" value="${esc(repoId)}"><button type="button" class="workspace-select project-trigger" aria-label="${t("Repository")}" aria-haspopup="dialog" aria-controls="repo-picker" aria-expanded="false"></button>
     <section class="choice-panel" id="repo-picker" role="dialog" aria-label="${t("Repository")}" hidden>${searchField(L("Search projects…", "搜尋專案⋯"))}<div class="choice-list"></div><div class="choice-actions"><button type="button" class="choice-row add-repository">${icon("FolderPlus")}${t("Add project")}</button></div></section>`;
-  const agentSelect = modelField(settings, defaultAgent);
+  const initial = newChoice(state.settings);
+  const agentSelect = modelField(initial);
   const baseLabel = t("Start from"),
     branches = L("Branches", "分支"),
     tags = L("Tags", "標籤");
@@ -65,8 +65,8 @@ export function openWorkspaceForm({
         submitWorkspace,
       );
   const form = d.querySelector("form");
+  const selection = bindModelField(form, initial, state, manageModels);
   const { repo, branch, base, draft } = form.elements;
-  const modelSelection = bindModelField(form, { settings, chats });
   const repoTrigger = form.querySelector(".project-trigger"),
     repoPanel = form.querySelector("#repo-picker");
   const repoSearch = repoPanel.querySelector("input"),
@@ -152,9 +152,10 @@ export function openWorkspaceForm({
       branch.value.trim() || (attaching ? branch.placeholder : "");
     if (!attaching) values.agentNaming = true;
     closePicker();
-    let result;
+    let result, options;
     try {
-      result = await create({ ...values, options: modelSelection() });
+      options = await selection();
+      result = await create({ ...values, options });
     } catch (e) {
       if (
         String(e).includes(`a branch named '${values.branch}' already exists`)
@@ -179,7 +180,7 @@ export function openWorkspaceForm({
       caption.textContent = idle;
     }
     if (form.isConnected) d.close();
-    await enter(result, values.repo, draft, values.provider, modelSelection());
+    await enter(result, values.repo, draft, options);
   }
   function select(ref) {
     base.value = ref.value;

@@ -33,6 +33,27 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
                 "unexpected"
             }))
         }
+        "qa_mouse_event" => {
+            let x = data["x"].as_f64().ok_or("Missing x")?;
+            let y = data["y"].as_f64().ok_or("Missing y")?;
+            let phase = match data["phase"].as_str() {
+                Some("down") => 0,
+                Some("drag") => 1,
+                Some("up") => 2,
+                _ => return Err("Invalid mouse phase".into()),
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            extern "C" {
+                fn qa_mouse_event(phase: i32, x: f64, y: f64) -> i32;
+            }
+            app.run_on_main_thread(move || {
+                let _ = tx.send(unsafe { qa_mouse_event(phase, x, y) });
+            })
+            .map_err(err)?;
+            Ok(json!(rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .map_err(err)?))
+        }
         "qa_zoom_value" => {
             let (tx, rx) = std::sync::mpsc::channel();
             extern "C" {
@@ -95,6 +116,18 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
             }
             Ok(Value::Null)
         }
+        "qa_model_catalog_version" => {
+            let value = if data["expanded"]
+                .as_bool()
+                .ok_or("Missing catalog fixture version")?
+            {
+                "expanded"
+            } else {
+                "base"
+            };
+            std::fs::write(dir.join("expanded-model-catalog"), value).map_err(err)?;
+            Ok(Value::Null)
+        }
         "qa_capture" => {
             let name = data["name"].as_str().ok_or("Missing name")?;
             if ![
@@ -115,6 +148,10 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
                 "sidebar-workspace-heading",
                 "model-picker",
                 "ultra-composer",
+                "model-presets",
+                "choice-slate",
+                "choice-light",
+                "choice-dark",
                 "workspace-close",
                 "settings-appearance",
                 "settings-shortcuts",

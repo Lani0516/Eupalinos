@@ -1,5 +1,5 @@
 use super::activity::Event;
-use super::{cli_args, error_tail, protocol, valid_session, write_prompt, Jobs, ModelOptions};
+use super::{cli_args, error_tail, protocol, valid_session, write_prompt, Jobs};
 use crate::db::{err, Result};
 use serde_json::Value;
 use std::{process::Command, thread};
@@ -9,7 +9,7 @@ pub(super) fn run(
     jobs: &Jobs,
     chat: &str,
     provider: &str,
-    options: ModelOptions,
+    options: &crate::models::Options,
     instruction: &str,
     db: &rusqlite::Connection,
 ) -> Result<(Value, String)> {

@@ -59,16 +59,12 @@ body,
 }
 button,
 input,
-textarea,
-select {
+textarea {
   font: inherit;
   color: inherit;
 }
-button,
-select {
-  cursor: pointer;
-}
 button {
+  cursor: pointer;
   border: 0;
   background: none;
   padding: 0;
@@ -83,8 +79,7 @@ button:not(:disabled):hover {
 }
 button:focus-visible,
 input:focus-visible,
-textarea:focus-visible,
-select:focus-visible {
+textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -1101,7 +1096,7 @@ kbd,
   overflow-wrap: anywhere;
   font-size: 12px;
 }
-.fhead select {
+.fhead .choice-field {
   max-width: 135px;
 }
 .file-code {
@@ -1200,15 +1195,11 @@ dialog footer > button {
   font-size: 12px;
 }
 input,
-textarea,
-select {
+textarea {
   background: var(--base);
   border: 1px solid var(--line);
   border-radius: 5px;
   padding: 7px 9px;
-}
-select {
-  max-width: 100%;
 }
 input,
 textarea {

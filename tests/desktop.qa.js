@@ -66,6 +66,22 @@
   try {
     const { dir, again, remote_restart, update_scenario, version } =
       await call("qa_context");
+    if (window.qaModels) {
+      await window.qaModels({
+        call,
+        delay,
+        until,
+        el,
+        click,
+        action,
+        text,
+        assert,
+        dir,
+        again,
+      });
+      await call("qa_done", { ok: true, results });
+      return;
+    }
     if (update_scenario) {
       const notice = el("#update-notice");
       if (version.endsWith("-qa.1") && update_scenario !== "manual-idle") {
@@ -101,9 +117,8 @@
           );
           if (update_scenario === "disable") {
             await action("preferences");
-            const mode = el('[data-pref="update_mode"]');
-            mode.value = "manual";
-            mode.dispatchEvent(new Event("change", { bubbles: true }));
+            await click('[data-pref="update_mode"]');
+            await click('#choice-list [role="option"][value="manual"]');
             await until(
               async () =>
                 (await call("state")).settings.some(
@@ -158,8 +173,18 @@
     await call("qa_capture", { name: "first-run" });
     async function choice(selector, value) {
       const input = await until(() => el(selector), "Find " + selector);
-      input.value = value;
-      input.dispatchEvent(new Event("change", { bubbles: true }));
+      const trigger = input
+        .closest(".choice-field")
+        ?.querySelector(".choice-trigger");
+      if (trigger) {
+        trigger.click();
+        await click(
+          `#choice-list [role="option"][value="${CSS.escape(value)}"]`,
+        );
+      } else {
+        input.value = value;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      }
       await delay(120);
     }
     const keydown = (target, key, extra = {}) =>
@@ -192,8 +217,9 @@
     }
     async function pickAgent(id) {
       await click("#dialog .model-control");
-      await click('[data-model-action="providers"]');
-      await click('[data-agent="' + id + '"]');
+      await click('[data-page="providers"]');
+      await click('[data-provider="' + id + '"]');
+      await until(() => el('[name="provider"]').value === id, "Select agent");
       keydown(el("#model-picker input"), "Escape");
     }
     await choice('[data-pref="language"]', "zh-Hant");
@@ -373,18 +399,19 @@
       "Search matches control labels",
     );
     await click('.pref-result[data-page="models"]');
-    await click('.model-override:has([data-pref="model_claude"]) summary');
-    await choice('[data-pref="model_claude"]', "fixture-model");
+    await click(".model-overrides-other > summary");
+    await click('.model-override:has([data-pref="model_cursor"]) summary');
+    await choice('[data-pref="model_cursor"]', "fixture-model");
     assert(
-      el('[data-model-value="claude"]').textContent === "fixture-model" &&
+      el('[data-model-value="cursor"]').textContent === "fixture-model" &&
         (await call("state")).settings.some(
-          (x) => x.key === "model_claude" && x.value === "fixture-model",
+          (x) => x.key === "model_cursor" && x.value === "fixture-model",
         ),
       "A provider model override updates its summary and saved setting",
     );
-    await choice('[data-pref="model_claude"]', "");
+    await choice('[data-pref="model_cursor"]', "");
     assert(
-      el('[data-model-value="claude"]').textContent === "CLI default",
+      el('[data-model-value="cursor"]').textContent === "CLI default",
       "Clearing the model override restores the CLI default",
     );
     text(el("#settings-search"), "reasoning");
@@ -1112,7 +1139,7 @@
       "Local model catalog",
     );
     assert(
-      !el('[data-model="fixture-hidden"]'),
+      !el('[data-model="hidden-model"]'),
       "Only listed catalog models appear",
     );
     const modelSearch = el("#model-picker input");
@@ -1128,13 +1155,16 @@
       "Choose a searched model with Enter",
     );
     await click("#dialog .model-control");
-    await click('[data-model-action="efforts"]');
+    await click('[data-page="efforts"]');
     assert(
       !el('[data-effort="high"]'),
       "Effort choices follow the selected model",
     );
     await click('[data-effort="max"]');
-    await click("#dialog .model-control");
+    await until(
+      () => el('[data-page="efforts"]')?.textContent.includes("Max"),
+      "Apply Max effort",
+    );
     keydown(el("#model-picker input"), "?", {
       code: "Slash",
       metaKey: true,
@@ -1144,23 +1174,24 @@
       () => !el("#dialog .model-control").textContent.includes("Max"),
       "Cycle effort with the model-picker shortcut",
     );
-    await click('[data-model-action="efforts"]');
+    await click('[data-page="efforts"]');
     await click('[data-effort="max"]');
-    await click("#dialog .model-control");
     await until(
-      () => el('[data-model-action="fast"]'),
+      () => el('[data-page="efforts"]')?.textContent.includes("Max"),
+      "Apply Max effort",
+    );
+    await until(
+      () => el('[data-page="speeds"]'),
       "Selected model advertises Fast",
     );
     keydown(el("#model-picker input"), "F", { metaKey: true, shiftKey: true });
     await until(
-      () =>
-        el('[data-model-action="fast"]')?.getAttribute("aria-checked") ===
-        "true",
+      () => el('[data-page="speeds"]')?.textContent.includes("Fast"),
       "Toggle Fast with the model-picker shortcut",
     );
     assert(
-      el('[data-model-action="fast"]').getAttribute("aria-checked") ===
-        "true" && el("#dialog .model-control").textContent.includes("Max"),
+      el('[data-page="speeds"]').textContent.includes("Fast") &&
+        el("#dialog .model-control").textContent.includes("Max"),
       "Fast and effort update the workspace composer",
     );
     await call("qa_capture", { name: "model-picker" });
@@ -1242,7 +1273,8 @@
       quickChat.model === "fixture-standard" &&
         quickChat.effort === "max" &&
         quickChat.fast === 1 &&
-        !quickState.chats.find((c) => c.id === chat).model,
+        quickState.chats.find((c) => c.id === chat).model !==
+          "fixture-standard",
       "Workspace model selection persists only on its chat",
     );
     text(el("#prompt"), "Keep this draft");
@@ -1254,8 +1286,8 @@
           (c) =>
             c.id === quickChat.id &&
             c.model === "fixture-compact" &&
-            c.effort === "" &&
-            !c.fast,
+            c.effort === "low" &&
+            c.speed === "standard",
         ),
       "Changing models clears incompatible effort and Fast",
     );
@@ -1267,7 +1299,7 @@
     await click("#composer .model-control");
     await click('[data-model="fixture-standard"]');
     await click("#composer .model-control");
-    await click('[data-model-action="efforts"]');
+    await click('[data-page="efforts"]');
     await click('[data-effort="ultra"]');
     await until(
       () => el(".composer-box").dataset.ultra === "true",
@@ -1279,8 +1311,12 @@
       ) && el(".model-control .brand-codex").complete,
       "Ultra renders its colored border and brand logo",
     );
-    await click("#composer .model-control");
-    await click('[data-model-action="fast"]');
+    await click('[data-page="speeds"]');
+    await click('[data-speed="fast"]');
+    await until(
+      () => el('[data-page="speeds"]')?.textContent.includes("Fast"),
+      "Apply Fast",
+    );
     keydown(el("#model-picker input"), "Escape");
     await click('[data-action="toggle-usage"]');
     assert(el("#chat-status").hidden, "Context button hides usage in place");
@@ -2367,6 +2403,7 @@
       "Plan chat advertises only read-only tools and rejects direct run and capture calls",
     );
     await action("newchat");
+    await pickAgent("cursor");
     await click("#dialog .model-control");
     text(el("#model-picker input"), "custom-test-model");
     keydown(el("#model-picker input"), "Enter");

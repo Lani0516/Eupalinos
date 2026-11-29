@@ -45,9 +45,19 @@ GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的�
 
 在 **General** 可指定 Enter 或 ⌘Enter 傳送、後續訊息排隊或中斷再繼續、完成音效與背景通知、手動排序，以及長文字貼上行為。輸入區支援貼上、拖放圖片和選取文字檔；超過 5,000 字元可自動轉為附件。超過三個附件時可展開完整清單，逐一檢查或移除。圖片和文字存在該 worktree 的 `.context/attachments/`，新附件目錄含 Git 忽略規則。Codex 另以 `--image` 接收圖片，其他 CLI 會取得工作區檔案參照。
 
-從新增工作區、新聊天或聊天輸入框旁的模型按鈕可搜尋模型。Codex 的選項來自此機器的模型快取，支援的模型可調推理強度及 Fast 優先服務。可直接輸入其他 CLI 的模型 ID，之後也能從已有聊天的模型中選取。Ultra 會顯示彩虹外框，Fast 會顯示閃電。用量圓環可切換上下文與用量列，＋可加附件。執行中，方形按鈕可停止回合；輸入後出現的上箭頭會將訊息排在目前回合之後。這裡的模型選擇會儲存在該聊天，**Settings → Default models** 則控制尚未指定模型的聊天。
+**Usage** 和輸入框上方只顯示 CLI 實際回報的資訊。用量頁可依代理查看輸入與輸出 token，破折號代表缺少回報值。新聊天的輸入框會先留給草稿，有數據後才出現用量列。**Agents** 可覆寫執行檔位置。
 
-**Usage** 和輸入框上方只顯示 CLI 實際回報的資訊。用量頁可依代理查看輸入與輸出 token，破折號代表缺少回報值。新聊天的輸入框會先留給草稿，有數據後才出現用量列。**Agents** 可覆寫執行檔位置，**Default models** 可為每個 CLI 單獨指定模型。
+在 **設定 → 預設模型** 可將可用模型拖到上方、點選模型加入，或用方向按鈕更改順序。選取預設後可設定推理強度和速度。第一項會用於新聊天與新工作區。聊天輸入框的模型選單可切換同一代理的模型，下一則訊息會採用所選設定。清單留空時，Codex 與 Claude Code 會先顯示帳號建議的具體模型與可用強度。
+
+模型選單及「預設模型」都能重新整理。Codex 透過 App Server 的 `model/list` 分頁取得模型 ID、可用推理強度、建議強度及服務層級。Eupalinos 會暫存查詢結果一分鐘；按「重新整理」會直接再查代理。Codex 可能沿用自己的短期快取。新模型或強度一旦出現在代理目錄，選單就會顯示。首次選取使用目錄建議的強度，速度從標準開始。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+Codex 的速度選項來自目前帳號回報的模型清單。**Ultra** 是推理強度，**Ultrafast** 是速度，兩者可以分開選擇。依 2026 年 11 月的官方方案說明，Pro $200 的 Ultrafast 支援 GPT-6.2 Sol。Pro $500 另支援 GPT-6.2 Astra、GPT-6 Astra 與 GPT-6.1 Sol。[OpenAI 方案與模型說明](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
+
+Claude Code 使用 Agent SDK `supportedModels()` 對應的初始化回應，讀取此登入環境開放的模型、具體版本及各自的 `supportedEffortLevels`。如果回應未指定建議強度，Eupalinos 先選該模型支援的 `medium`，其次為第一個可用強度。現有選取失效時會提示重新選擇。兩個代理均沿用現有登入方式。[Claude Agent SDK 模型資訊](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo)
+
+Claude Code 的 Fast 能力也取自模型回應。使用 Fast 仍取決於帳號或組織權限。訂閱方案使用 Fast 會消耗額外點數。[Claude Code 推理強度](https://code.claude.com/docs/en/model-config) · [Fast 模式](https://code.claude.com/docs/en/fast-mode)
+
+用量圓環可切換上下文與用量列，＋可加入附件。回合執行時，方形按鈕可停止回合，上箭頭會將訊息排到目前回合之後。
 
 ## 資料與操作
 

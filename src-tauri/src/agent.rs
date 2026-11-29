@@ -2,6 +2,7 @@ mod activity;
 mod naming;
 mod protocol;
 use crate::db::{self, arg, err, Result};
+use crate::models::Options;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -117,27 +118,32 @@ fn default_executable(provider: &str) -> Result<PathBuf> {
             }
         }
     }
+    if matches!(provider, "claude" | "codex") {
+        if let Some(path) = std::env::home_dir()
+            .map(|p| {
+                p.join("Library/Application Support/com.conductor.app/bin")
+                    .join(provider)
+            })
+            .filter(|p| valid_cli(p))
+        {
+            return Ok(path);
+        }
+    }
     Err(format!(
         "{provider} CLI was not found. Choose its executable in Settings."
     ))
 }
-#[derive(Clone, Copy, Default)]
-struct ModelOptions<'a> {
-    model: &'a str,
-    effort: &'a str,
-    fast: bool,
-}
 fn cli_args(
     provider: &str,
     resume: Option<&str>,
-    options: ModelOptions,
+    options: &Options,
     plan: bool,
     prompt: &str,
 ) -> Vec<String> {
-    let ModelOptions {
+    let Options {
         model,
         effort,
-        fast,
+        speed,
     } = options;
     let mut a = Vec::<String>::new();
     let mut push = |s: &str| a.push(s.into());
@@ -145,13 +151,17 @@ fn cli_args(
         "codex" => {
             push("--sandbox");
             push(if plan { "read-only" } else { "workspace-write" });
-            if fast {
-                push("-c");
-                push(r#"service_tier="priority""#);
-            }
-            if crate::models::valid_effort(effort) {
+            if !effort.is_empty() {
                 push("-c");
                 push(&format!("model_reasoning_effort=\"{effort}\""))
+            }
+            if !speed.is_empty() {
+                let tier = match speed.as_str() {
+                    "standard" => "default",
+                    tier => tier,
+                };
+                push("-c");
+                push(&format!("service_tier=\"{tier}\""));
             }
             push("exec");
             if resume.is_some() {
@@ -177,6 +187,18 @@ fn cli_args(
                 if plan { "plan" } else { "default" },
             ] {
                 push(s)
+            }
+            if !effort.is_empty() {
+                push("--effort");
+                push(effort);
+            }
+            if !speed.is_empty() {
+                push("--settings");
+                push(if speed == "fast" {
+                    r#"{"fastMode":true}"#
+                } else {
+                    r#"{"fastMode":false}"#
+                });
             }
             if !model.is_empty() {
                 push("--model");
@@ -376,11 +398,8 @@ pub fn start(
     }
     let started_ms = activity::now_ms();
     let launch = (|| {
-        let options = ModelOptions {
-            model: v["model"].as_str().unwrap_or(""),
-            effort: v["effort"].as_str().unwrap_or(""),
-            fast: v["fast"].as_bool().unwrap_or(false),
-        };
+        let mut options = crate::models::for_turn(&db, &key, &provider, v)?;
+        crate::models::resolve_for_launch(&db, &data, &provider, &root, &mut options)?;
         if let Some(request) = crate::git::naming_request(&db, &root, &key, &prompt)? {
             notify(&app, &key);
             if let Some(saved) = &request.saved_session {
@@ -392,7 +411,7 @@ pub fn start(
                     &jobs,
                     &key,
                     &provider,
-                    options,
+                    &options,
                     &request.instruction,
                     &db,
                 )?;
@@ -408,7 +427,7 @@ pub fn start(
         }
         crate::git::checkpoint(&db, &root, &key, &dir)?;
         let plan = v["plan"].as_bool().unwrap_or(false);
-        let mut args = cli_args(&provider, resume.as_deref(), options, plan, &prompt);
+        let mut args = cli_args(&provider, resume.as_deref(), &options, plan, &prompt);
         if provider == "codex" {
             let images = v["images"].as_array();
             if images.is_some_and(|imgs| imgs.len() > 8) {
@@ -456,6 +475,9 @@ pub fn start(
         let save = (|| {
             let tx = db.unchecked_transaction().map_err(err)?;
             let seq = db::add_message(&tx, &key, "user", &prompt)?;
+            if matches!(provider.as_str(), "codex" | "claude") {
+                crate::models::remember_resolved(&tx, &key, &options)?;
+            }
             tx.execute(
                 "INSERT INTO agent_turns(seq,started_ms) VALUES(?,?)",
                 rusqlite::params![seq, started_ms],
@@ -560,13 +582,7 @@ mod tests {
     use super::*;
     #[test]
     fn resume_exact_session() {
-        let args = cli_args(
-            "codex",
-            Some("abc"),
-            ModelOptions::default(),
-            false,
-            "ignored",
-        );
+        let args = cli_args("codex", Some("abc"), &Options::default(), false, "ignored");
         assert_eq!(
             args,
             [
@@ -579,5 +595,51 @@ mod tests {
                 "-"
             ]
         );
+    }
+    #[test]
+    fn model_options_reach_new_and_resumed_cli_sessions() {
+        for resume in [None, Some("abc")] {
+            for (provider, speed, effort, expected) in [
+                (
+                    "codex",
+                    "ultrafast",
+                    "ultra",
+                    vec![
+                        "model_reasoning_effort=\"ultra\"",
+                        "service_tier=\"ultrafast\"",
+                    ],
+                ),
+                (
+                    "codex",
+                    "standard",
+                    "max",
+                    vec!["model_reasoning_effort=\"max\"", "service_tier=\"default\""],
+                ),
+                (
+                    "claude",
+                    "fast",
+                    "max",
+                    vec!["--effort", "max", "--settings", r#"{"fastMode":true}"#],
+                ),
+                (
+                    "claude",
+                    "standard",
+                    "high",
+                    vec!["--effort", "high", "--settings", r#"{"fastMode":false}"#],
+                ),
+            ] {
+                let options = Options {
+                    model: "chosen".into(),
+                    effort: effort.into(),
+                    speed: speed.into(),
+                };
+                let args = cli_args(provider, resume, &options, false, "prompt");
+                assert!(args.windows(2).any(|a| a == ["--model", "chosen"]));
+                for value in expected {
+                    assert!(args.iter().any(|a| a == value), "{args:?}");
+                }
+                assert_eq!(args.iter().any(|a| a == "abc"), resume.is_some());
+            }
+        }
     }
 }

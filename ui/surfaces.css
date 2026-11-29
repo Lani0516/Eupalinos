@@ -634,7 +634,6 @@ button.destructive:not(:disabled):hover {
   overflow-wrap: anywhere;
 }
 .pref-control input,
-.pref-control select,
 .pref-control textarea,
 .pref-button {
   background: transparent;
@@ -647,10 +646,6 @@ button.destructive:not(:disabled):hover {
 .pref-control input,
 .pref-control textarea {
   width: clamp(145px, 20vw, 320px);
-  max-width: 100%;
-}
-.pref-control select {
-  min-width: 135px;
   max-width: 100%;
 }
 .pref-button {
@@ -1234,26 +1229,6 @@ summary:focus-visible {
 .machine-tools .icon-button {
   width: 23px;
 }
-.select-wrap {
-  position: relative;
-  display: inline-flex;
-  max-width: 100%;
-  color: var(--muted);
-}
-.pref-control .select-wrap select {
-  appearance: none;
-  -webkit-appearance: none;
-  min-height: 35px;
-  padding: 6px 32px 6px 12px;
-  min-width: 151px;
-}
-.select-wrap > svg {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
 @media (max-width: 1020px) {
   :root {
     --left: 208px;
@@ -1261,9 +1236,6 @@ summary:focus-visible {
   }
   .machine-tools .icon-button {
     width: 20px;
-  }
-  .pref-control .select-wrap select {
-    min-width: 117px;
   }
 }
 @media (max-width: 760px) {
@@ -1431,11 +1403,6 @@ summary:focus-visible {
   border-radius: 5px;
   color: var(--text);
 }
-.workspace-select .choice-caption {
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-}
 .workspace-select:hover {
   background: var(--hover);
 }
@@ -1572,9 +1539,6 @@ summary:focus-visible {
 .action-menu [data-danger]:not(:disabled) {
   color: var(--red);
 }
-.choice-panel.model-picker {
-  width: min(368px, calc(100vw - 16px));
-}
 .choice-panel .choice-search {
   display: flex;
   flex-direction: row;
@@ -1615,9 +1579,7 @@ summary:focus-visible {
   padding: 9px;
   color: var(--muted);
 }
-.choice-row,
-.model-setting,
-.model-back {
+.choice-row {
   display: flex;
   align-items: center;
   width: 100%;
@@ -1636,13 +1598,10 @@ summary:focus-visible {
   text-overflow: ellipsis;
 }
 .choice-label,
-.model-setting > span,
 .search-location span {
   flex: 1;
 }
-.choice-row small,
-.model-setting small,
-.model-control small {
+.choice-row small {
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;
@@ -1657,56 +1616,10 @@ summary:focus-visible {
 .choice-panel button:focus-visible {
   outline-offset: -2px;
 }
-.choice-actions,
-.model-foot {
+.choice-actions {
   flex: none;
   padding: 4px;
   border-top: 1px solid var(--line);
-}
-.model-setting > svg,
-.model-back > svg {
-  color: var(--muted);
-}
-.model-back {
-  font-weight: 550;
-  border-radius: 0;
-}
-.model-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 7px 12px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.model-foot button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.picker-switch {
-  display: inline-flex;
-  align-items: center;
-  width: 30px;
-  height: 17px;
-  border-radius: 10px;
-  padding: 2px;
-  background: var(--dim);
-}
-.picker-switch::after {
-  content: "";
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--base);
-}
-[aria-checked="true"] .picker-switch {
-  justify-content: flex-end;
-  background: var(--accent);
-}
-.model-control small {
-  flex: none;
 }
 .ref-tabs {
   display: flex;
@@ -1884,34 +1797,6 @@ summary:focus-visible {
   font-size: 12px;
   font-weight: 500;
   color: var(--muted);
-}
-.picker-location {
-  position: relative;
-  color: var(--text);
-}
-.picker-location select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 5px 27px 5px 30px;
-  font-weight: 550;
-  background: transparent;
-  border-color: transparent;
-}
-.picker-location:hover select {
-  background: var(--hover);
-}
-.picker-location svg {
-  pointer-events: none;
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--muted);
-}
-.picker-location svg:first-child {
-  left: 7px;
-}
-.picker-location svg:last-child {
-  right: 7px;
 }
 .picker-body {
   padding: 17px 20px 12px;
@@ -2117,23 +2002,469 @@ summary:focus-visible {
   color: var(--text);
   font-size: 13px;
 }
-.model-foot kbd,
-.model-setting kbd {
-  font-size: 11px;
+
+/* Choice fields share the active palette with the surrounding pane, including
+   lists opened from settings or above another dialog. */
+.choice-field {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.choice-trigger {
+  display: inline-flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 31px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 9px;
+  color: var(--text);
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  text-align: left;
+}
+.choice-trigger > svg {
+  color: var(--muted);
+  margin-left: auto;
+}
+.choice-trigger:not(:disabled):hover {
+  border-color: var(--dim);
+  background: var(--hover);
+}
+.choice-trigger[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--raised);
+}
+.choice-trigger[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.choice-leading {
+  display: inline-flex;
+  flex: none;
   color: var(--muted);
 }
-.model-foot button {
-  padding: 2px 3px;
-  border-radius: 3px;
+.choice-caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
+.pref-control .choice-trigger {
+  min-height: 34px;
+  font-size: 14px;
+}
+.pref-control .choice-field {
+  min-width: min(clamp(117px, 13vw, 146px), 100%);
+}
+.choice-inline .choice-trigger {
+  min-height: 28px;
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 6px;
+}
+.choice-inline .choice-trigger:hover {
+  border-color: transparent;
+}
+#choice-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bubble);
+  color: var(--text);
+  box-shadow: 0 3px 8px var(--shadow);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font: inherit;
+}
+#choice-menu[open] {
+  animation: none;
+}
+#choice-menu::backdrop {
+  background: transparent;
+}
+#choice-list {
+  display: grid;
+  gap: 2px;
+}
+#choice-list [role="option"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  color: var(--text);
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.35;
+}
+#choice-list [role="option"] span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#choice-list [aria-selected="true"] {
+  background: var(--selected);
+  font-weight: 550;
+}
+#choice-list [aria-selected="true"] svg {
+  color: var(--green);
+}
+#choice-list button:not(:disabled):hover {
+  background: var(--hover);
+}
+#choice-list button:focus-visible {
+  outline: none;
+}
+#choice-menu[data-keyboard] [role="option"]:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+:root[data-motion="on"] .choice-trigger > svg {
+  transition: transform 120ms ease-out;
+}
+/* Model choices use a separate native dialog above both the chat and workspace form. */
 .agent-logo {
   vertical-align: middle;
   flex: none;
   object-fit: contain;
+  pointer-events: none;
 }
 :root:not([data-theme="light"]) :is(.brand-opencode, .brand-cursor) {
   filter: invert(1);
+}
+.model-control small,
+.model-row small,
+.model-foot,
+.preset-slot small,
+.preset-note {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.model-control small {
+  flex: none;
+}
+.model-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+#model-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(370px, calc(100vw - 16px));
+  max-width: none;
+  box-shadow: 0 3px 8px var(--shadow);
+  background: var(--bubble);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#model-picker[open] {
+  display: flex;
+  flex-direction: column;
+  animation: none;
+}
+#model-picker::backdrop {
+  background: transparent;
+}
+.model-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 5px;
+  padding: 0 8px;
+  color: var(--muted);
+  border-radius: 5px;
+}
+.model-search:focus-within {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.model-search input {
+  min-width: 0;
+  height: 35px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+.model-results {
+  min-height: 42px;
+  max-height: 265px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+  padding: 4px;
+}
+.model-results p,
+.preset-catalog p {
+  padding: 8px;
+  color: var(--muted);
+}
+.model-row,
+.model-foot button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.model-row {
+  min-height: 34px;
+  flex: none;
+  width: 100%;
+  padding: 5px 9px;
+  border-radius: 5px;
+}
+.model-row > span,
+.preset-catalog button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-row small {
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-row[aria-pressed="true"],
+.preset-providers [aria-pressed="true"] {
+  background: var(--hover);
+}
+.model-row:focus-visible {
+  outline-offset: -2px;
+}
+.model-controls:not(:empty),
+.model-foot {
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding: 4px;
+}
+.model-foot {
+  display: flex;
+  justify-content: space-between;
+}
+.model-foot button {
+  padding: 5px 8px;
+  border-radius: 5px;
+}
+.model-controls [data-page]::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid var(--muted);
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+  margin: 0 3px;
+}
+.model-presets {
+  margin-bottom: 28px;
+}
+.preset-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+  gap: 1px;
+  border: 1px solid var(--line);
+  background: var(--line);
+}
+.preset-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 104px;
+  gap: 3px;
+  padding: 10px;
+  background: var(--side);
+  touch-action: none;
+  user-select: none;
+}
+.preset-slot strong,
+.preset-slot small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preset-slot strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.preset-slot-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  padding-bottom: 10px;
+}
+.preset-slot-head img {
+  width: 21px;
+  height: 21px;
+}
+.preset-slot-head .model-grip {
+  margin-left: auto;
+  color: var(--dim);
+  cursor: grab;
+}
+.preset-slot-head small {
+  color: var(--green);
+  font-size: 11px;
+}
+.preset-slot[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.preset-empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: var(--base);
+  font-size: 12px;
+}
+.drop-target {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
+}
+.dragging {
+  opacity: 0.6;
+  cursor: grabbing;
+}
+.preset-editor:not(:empty) {
+  border: solid var(--line);
+  border-width: 0 1px 1px;
+  padding: 10px 12px 12px;
+}
+.preset-edit-head,
+.preset-library-head,
+.preset-fields,
+.preset-providers,
+.preset-providers button,
+.preset-catalog button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.preset-edit-head strong {
+  font-weight: 550;
+}
+.preset-edit-head button,
+.preset-library-head button {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.preset-fields {
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+.preset-fields label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.preset-fields .choice-trigger {
+  min-width: 116px;
+  min-height: 30px;
+}
+.preset-note {
+  display: block;
+  margin-top: 6px;
+}
+.preset-library {
+  margin-top: 22px;
+}
+.preset-library-head {
+  justify-content: space-between;
+  margin: 0 0 5px;
+}
+.preset-library-head h2 {
+  font-size: 16px;
+  font-weight: 550;
+}
+.preset-providers {
+  flex-wrap: wrap;
+  gap: 3px;
+  border-bottom: 1px solid var(--line);
+}
+.preset-providers button {
+  padding: 6px 9px;
+  gap: 5px;
+  border-bottom: 2px solid transparent;
+}
+.preset-providers [aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+}
+.preset-library .model-search {
+  border: 1px solid var(--line);
+  margin: 9px 0 4px;
+}
+.preset-catalog {
+  max-height: 260px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.preset-catalog button {
+  width: 100%;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  user-select: none;
+  touch-action: none;
+}
+.preset-catalog button svg {
+  color: var(--muted);
+}
+
+.model-results [data-preset] {
+  touch-action: none;
+  user-select: none;
+}
+.model-grip {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 19px;
+  min-height: 24px;
+  color: var(--dim);
+  cursor: grab;
+  touch-action: none;
+}
+#model-picker [role="alert"] {
+  padding: 6px 10px;
+  color: var(--red);
+}
+
+.catalog-efforts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.model-overrides-other {
+  margin-top: 18px;
+  color: var(--muted);
+}
+.model-overrides-other > summary {
+  cursor: pointer;
+  font-size: 13px;
 }
 [data-agent] .agent-logo,
 .model-override summary .agent-logo {
