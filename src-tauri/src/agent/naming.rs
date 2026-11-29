@@ -1,4 +1,6 @@
-use super::{cli_args, error_tail, parse, protocol_lines, valid_session, write_prompt, Jobs};
+use super::{
+    cli_args, error_tail, parse, protocol_lines, valid_session, write_prompt, Jobs, ModelOptions,
+};
 use crate::db::{err, Result};
 use serde_json::Value;
 use std::{collections::HashSet, process::Command, thread};
@@ -8,11 +10,11 @@ pub(super) fn run(
     jobs: &Jobs,
     chat: &str,
     provider: &str,
-    model: &str,
+    options: ModelOptions,
     instruction: &str,
     db: &rusqlite::Connection,
 ) -> Result<(Value, String)> {
-    cmd.args(cli_args(provider, None, model, true, "", instruction));
+    cmd.args(cli_args(provider, None, options, true, instruction));
     let mut child = jobs.spawn(chat, &mut cmd)?;
     write_prompt(&mut child, provider, instruction);
     let stderr = child.stderr.take().unwrap();

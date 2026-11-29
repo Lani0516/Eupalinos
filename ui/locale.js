@@ -10,7 +10,37 @@ export function language(preference) {
 }
 export const L = (en, zh) => (active === "zh-Hant" ? zh : en);
 const words = {
+  "Choose an existing workspace folder": "請選擇已存在的工作區資料夾。",
+  "The workspace folder is unavailable. Choose a folder in Settings.":
+    "工作區資料夾目前無法使用。請在設定中選擇可用的資料夾。",
+  "Choose a workspace folder outside the source repository":
+    "請選擇位於原始儲存庫以外的工作區資料夾。",
+  "Invalid project name": "請輸入有效的專案名稱。",
+  "Enter a repository HTTPS or SSH URL, or owner/repository.":
+    "請輸入 HTTPS、SSH 儲存庫網址或擁有者／儲存庫名稱。",
+  "Enter a repository HTTPS or SSH URL without embedded credentials.":
+    "請輸入未夾帶憑證的 HTTPS 或 SSH 儲存庫網址。",
+  "Clone failed. Check the repository address and your Git credentials.":
+    "無法複製儲存庫。請確認網址與 Git 登入狀態。",
+  "Install GitHub CLI and sign in to browse private repositories.":
+    "請安裝 GitHub CLI 並登入，即可瀏覽可以存取的儲存庫。",
+  "GitHub CLI could not complete the request":
+    "GitHub CLI 無法完成請求。請確認登入狀態與網路連線。",
+
   "Add project": "加入專案",
+  "Project options": "專案選項",
+  "Workspace list options": "工作區清單選項",
+  "Project settings": "專案設定",
+  "Start from a branch or tag…": "從分支或標籤建立⋯",
+  "Show in sidebar": "顯示於側欄",
+  "Hide from sidebar": "從側欄隱藏",
+  "Show hidden projects": "顯示隱藏專案",
+  "Hide hidden projects": "收起隱藏專案",
+  "Remove project…": "移除專案⋯",
+  "Remove project?": "移除專案？",
+  "Remove project": "移除專案",
+  "This project has workspaces. Hide it to keep them accessible.":
+    "此專案仍有工作區。可隱藏專案並保留工作區。",
   "Enter an absolute path on the remote computer": "請輸入遠端電腦上的絕對路徑",
   "Cannot open this folder. Check its path and permissions.":
     "無法開啟資料夾，請檢查路徑及存取權限。",

@@ -3,6 +3,8 @@
 set -eu
 dir=${NAC_DATA_DIR:?}
 case "$*" in
+  *"user/repos?"*) printf '%s\n' '[{"name":"fixture-owner/imported","private":true}]';;
+  "repo clone "*) git -c core.hooksPath=/dev/null clone -q --no-local -- "$dir/fixture" "$4" && git -C "$4" remote set-url origin "https://github.com/$3.git";;
   *"auth status"*) test -e "$dir/gh-connected";;
   *"users/other-owner"*) printf '%s\n' '{"login":"other-owner","name":"Other Owner","avatar_url":"https://avatars.githubusercontent.com/u/202"}';;
   *"api "*" user "*) test -e "$dir/gh-connected" && printf '%s\n' '{"login":"fixture-user","name":"Jordan","avatar_url":"https://avatars.githubusercontent.com/u/101"}';;

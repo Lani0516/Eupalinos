@@ -5,6 +5,14 @@ use std::path::Path;
 use tauri::{AppHandle, Manager};
 pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<Value> {
     match op {
+        "qa_step" => {
+            std::fs::write(
+                dir.join("current-step"),
+                data["step"].as_str().unwrap_or(""),
+            )
+            .map_err(err)?;
+            Ok(Value::Null)
+        }
         "qa_sample_image" => {
             use base64::{engine::general_purpose::STANDARD, Engine};
             Ok(json!(STANDARD.encode(
@@ -96,6 +104,12 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
                 "workspace-tools-chat",
                 "workspace-create",
                 "branch-picker",
+                "repo-picker",
+                "sidebar-project-menu",
+                "sidebar-workspace-menu",
+                "sidebar-workspace-heading",
+                "model-picker",
+                "ultra-composer",
                 "workspace-close",
                 "settings-appearance",
                 "settings-shortcuts",
@@ -149,6 +163,11 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
             let win = app.get_webview_window("main").ok_or("No QA window")?;
             let size = win.inner_size().map_err(err)?;
             Ok(json!([size.width, size.height]))
+        }
+        "qa_focus" => {
+            let win = app.get_webview_window("main").ok_or("No QA window")?;
+            win.set_focus().map_err(err)?;
+            Ok(Value::Null)
         }
         _ => Err("Unknown fixture operation".into()),
     }

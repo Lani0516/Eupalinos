@@ -2,6 +2,7 @@ pub(crate) mod archive;
 mod branch_rules;
 pub(crate) mod close;
 mod naming;
+pub(crate) mod storage;
 pub(crate) use naming::{finish_names, naming_request};
 
 use crate::db::{arg, err, id, root, rows, Result};
@@ -91,7 +92,7 @@ fn read_file(dir: &Path, name: &str) -> Result<Value> {
     }
     Ok(json!({"text":String::from_utf8_lossy(&b),"truncated":cut,"binary":false}))
 }
-fn default_base(dir: &Path) -> Result<String> {
+pub(crate) fn default_base(dir: &Path) -> Result<String> {
     let remote = git(
         dir,
         &[
@@ -159,7 +160,10 @@ fn available_branch(dir: &Path, requested: &str) -> Result<String> {
 
 fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> {
     let repo = arg(v, "repo")?;
-    let (dir, repo_name): (String, String) = db
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let (dir, repo_name): (String, String) = tx
         .query_row("SELECT path,name FROM repos WHERE id=?", [repo], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })
@@ -171,15 +175,6 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
         .map(str::to_owned)
         .map(Ok)
         .unwrap_or_else(|| default_base(repo_dir))?;
-    let base_oid = git(
-        repo_dir,
-        &[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{base}^{{commit}}"),
-        ],
-    )?;
     let new_space = v["space"].as_str().is_none();
     let agent_names = new_space && v["agentNaming"] == true;
     let requested = v["branch"].as_str().unwrap_or("").trim();
@@ -191,14 +186,55 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
     }
     let space = v["space"].as_str().map(str::to_owned).unwrap_or_else(id);
     let key = id();
+    let folder = storage::folder(workspaces, &repo_name, repo);
+    // Reject a destination inside the source before creating any directories there.
+    let source = repo_dir.canonicalize().map_err(err)?;
+    storage::check_projects(&tx, workspaces)?;
+    fs::create_dir_all(workspaces).map_err(err)?;
+    storage::directory(&folder)?;
+    let managed = storage::prepare(&tx, repo, &source, &folder)?;
+    tx.commit().map_err(err)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
-    // Resolve automatic names inside the write transaction, including workspaces
-    // created since the composer fetched its preview. Git -b guards the actual ref.
+    let revision = format!("{base}^{{commit}}");
+    let resolve = |dir: &Path| {
+        git(
+            dir,
+            &["rev-parse", "--verify", "--end-of-options", &revision],
+        )
+    };
+    let base_oid = resolve(&source).or_else(|_| resolve(&managed))?;
+    if git(&managed, &["cat-file", "-e", base_oid.trim()]).is_err() {
+        git(
+            &managed,
+            &[
+                "fetch",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--",
+                dir.as_str(),
+                base_oid.trim(),
+            ],
+        )?;
+    }
     let branch = if !need_branch && v["autoBranch"] == true {
-        available_branch(repo_dir, requested)?
+        available_branch(&managed, requested)?
     } else {
+        if !need_branch
+            && git(
+                &source,
+                &[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    &format!("refs/heads/{requested}"),
+                ],
+            )
+            .is_ok()
+        {
+            return Err(format!("a branch named '{requested}' already exists"));
+        }
         requested.to_owned()
     };
     if new_space {
@@ -215,8 +251,7 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
         .map_err(err)?;
     }
     // Stable IDs keep each checkout in place when titles and branches change.
-    let folder = workspaces.join(format!("{repo_name}-{repo}"));
-    let path = folder.join(&space);
+    let path = folder.join(storage::workspace_name(&branch, &key));
     let target = path.to_str().ok_or("Invalid workspace path")?;
     tx.execute(
         "INSERT INTO roots VALUES(?,?,?,?,?,?)",
@@ -231,7 +266,15 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
         params![chat, key, "New chat", provider],
     )
     .map_err(err)?;
-    fs::create_dir_all(&folder).map_err(err)?;
+    crate::models::save(&tx, &chat, &v["options"])?;
+    tx.execute(
+        "INSERT INTO root_storage VALUES(?,?)",
+        params![
+            key,
+            workspaces.to_str().ok_or("Invalid projects directory")?
+        ],
+    )
+    .map_err(err)?;
     if need_branch || need_title {
         tx.execute(
             "INSERT INTO workspace_naming(root,chat,need_title,need_branch) VALUES(?,?,?,?)",
@@ -241,15 +284,24 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
     }
     if need_branch {
         git(
-            repo_dir,
+            &managed,
             &["worktree", "add", "--detach", target, base_oid.trim()],
         )?;
     } else {
         git(
-            repo_dir,
+            &managed,
             &["worktree", "add", "-b", &branch, target, base_oid.trim()],
         )?;
     }
+    git(
+        &managed,
+        &[
+            "update-ref",
+            &format!("refs/eupalinos/bases/{key}"),
+            base_oid.trim(),
+        ],
+    )?;
+    tx.execute("INSERT INTO project_recents VALUES(?,unixepoch()) ON CONFLICT(repo) DO UPDATE SET opened=excluded.opened",[repo]).map_err(err)?;
     if let Err(e) = tx.commit() {
         // A worktree already exists. Never force-remove user changes during recovery.
         return Err(format!(
@@ -262,7 +314,9 @@ fn base(db: &Connection, key: &str, dir: &Path) -> Result<String> {
     let name: String = db
         .query_row("SELECT base FROM roots WHERE id=?", [key], |r| r.get(0))
         .map_err(err)?;
-    let out = git(dir, &["merge-base", "HEAD", &name])?;
+    let anchor = format!("refs/eupalinos/bases/{key}");
+    let out = git(dir, &["merge-base", "HEAD", &anchor])
+        .or_else(|_| git(dir, &["merge-base", "HEAD", &name]))?;
     Ok(out.trim().into())
 }
 fn status(db: &Connection, key: &str, dir: &Path) -> Result<Value> {
@@ -371,16 +425,25 @@ pub fn dispatch(db: &mut Connection, workspaces: &Path, op: &str, v: &Value) -> 
             )
             .map_err(err)?;
         let path = Path::new(&p);
+        let format = "--format=%(refname)%09%(refname:short)%09%(symref)%09%(objectname)";
         let refs = git(
             path,
             &[
                 "for-each-ref",
-                "--format=%(refname)%09%(refname:short)%09%(symref)%09%(objectname)",
+                format,
                 "refs/heads",
                 "refs/remotes",
                 "refs/tags",
             ],
         )?;
+        let mut refs = refs;
+        if let Some(managed) = storage::backing(db, arg(v, "repo")?)? {
+            if managed != path {
+                let more = git(&managed, &["for-each-ref", format, "refs/heads"])?;
+                refs.push_str(&more);
+            }
+        }
+        let mut seen = HashSet::new();
         let mut branches = Vec::new();
         let mut entries = Vec::new();
         for line in refs.lines() {
@@ -393,6 +456,9 @@ pub fn dispatch(db: &mut Connection, workspaces: &Path, op: &str, v: &Value) -> 
             let Some((symbolic, oid)) = rest.split_once('\t') else {
                 continue;
             };
+            if !seen.insert(full) {
+                continue;
+            }
             let tag = full.starts_with("refs/tags/");
             if !tag {
                 branches.push(short);
@@ -860,7 +926,14 @@ mod tests {
         assert!(!path.exists());
         assert!(!second_dir.exists());
         assert!(repo.join("hello.txt").is_file());
-        assert!(git(&repo, &["show-ref", "--verify", "refs/heads/feat/demo"]).is_ok());
+        assert!(git(&repo, &["show-ref", "--verify", "refs/heads/feat/demo"]).is_err());
+        let managed = storage::backing(&db, project["id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(git(&managed, &["show-ref", "--verify", "refs/heads/feat/demo"]).is_ok());
+        assert!(!git(&repo, &["worktree", "list", "--porcelain"])
+            .unwrap()
+            .contains(path.to_str().unwrap()));
         save(&mut db).unwrap();
         archive::set_archived(&mut db, &spaces, space, false, &[], &[], false).unwrap();
         assert!(second_dir.join("hello.txt").is_file());
@@ -903,10 +976,22 @@ mod tests {
         let dir = root(&db, key).unwrap();
         assert_eq!(
             dir,
-            workspaces
-                .join(format!("A repo-{}", registered["id"].as_str().unwrap()))
-                .join(w["space"].as_str().unwrap())
+            storage::folder(&workspaces, "A repo", registered["id"].as_str().unwrap())
+                .join(storage::workspace_name("test/sample", key))
         );
+        let refs = dispatch(
+            &mut db,
+            &workspaces,
+            "branches",
+            &json!({"repo":registered["id"]}),
+        )
+        .unwrap();
+        let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        assert!(refs["refs"].as_array().unwrap().iter().any(|r| {
+            r["value"] == "test/sample"
+                && r["refname"] == "refs/heads/test/sample"
+                && r["oid"] == head.trim()
+        }));
         let chat = w["chat"].as_str().unwrap();
         fs::write(dir.join("hello.txt"), "staged\n").unwrap();
         git(&dir, &["add", "hello.txt"]).unwrap();

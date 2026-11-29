@@ -6,6 +6,9 @@ case "$prompt" in
   "NAC workspace naming"*)
     test -z "$(git branch --show-current)"
     case "$prompt" in *'"branch_prefixes":["topic/","fix/"]'*) ;; *) exit 3;; esac
+    case "$prompt" in
+      *'Brief fixture turn'*) case "$*" in *'service_tier="priority"'*'model_reasoning_effort="max"'*'--model fixture-standard'*) ;; *) exit 5;; esac;;
+    esac
     echo '{"type":"thread.started","thread_id":"33333333-3333-4333-8333-333333333333"}'
     sleep 1
     echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\"title\":\"工作區鍵盤導覽\",\"branch\":\"topic/keyboard-navigation\"}"}}'
@@ -17,9 +20,10 @@ case "$prompt" in
 esac
 if [ "$prompt" = "Brief fixture turn" ]; then
     if [ "$(git branch --show-current)" = "topic/keyboard-navigation-2" ]; then
-        case "$*" in *"resume --json 33333333-3333-4333-8333-333333333333 -"*) ;; *) exit 4;; esac
+        case "$*" in *'service_tier="priority"'*'model_reasoning_effort="max"'*"resume --json --model fixture-standard 33333333-3333-4333-8333-333333333333 -"*) ;; *) exit 4;; esac
     fi
     sleep 1
+    echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":700},"model_context_window":2000},"rate_limits":{"primary":{"used_percent":12}}}}'
     printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Brief turn finished."}}'
     exit 0
 fi

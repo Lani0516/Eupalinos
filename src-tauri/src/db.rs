@@ -60,6 +60,11 @@ pub fn init(dir: &Path) -> Result<()> {
     CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,space TEXT REFERENCES spaces(id),repo TEXT REFERENCES repos(id),path TEXT NOT NULL UNIQUE,branch TEXT NOT NULL,base TEXT NOT NULL,UNIQUE(space,repo));
     CREATE TABLE IF NOT EXISTS remote_roots(id TEXT PRIMARY KEY,space TEXT UNIQUE REFERENCES spaces(id),host TEXT NOT NULL,path TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),name TEXT NOT NULL,provider TEXT DEFAULT 'codex',remote_id TEXT,created INTEGER DEFAULT(unixepoch()));
+    CREATE TABLE IF NOT EXISTS chat_model(chat TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,model TEXT,effort TEXT,fast INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS project_imports(url TEXT PRIMARY KEY,repo TEXT REFERENCES repos(id));
+    CREATE TABLE IF NOT EXISTS project_recents(repo TEXT PRIMARY KEY REFERENCES repos(id),opened INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS project_backings(repo TEXT PRIMARY KEY REFERENCES repos(id),path TEXT NOT NULL UNIQUE);
+    CREATE TABLE IF NOT EXISTS root_storage(root TEXT PRIMARY KEY REFERENCES roots(id),projects TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS workspace_naming(root TEXT PRIMARY KEY REFERENCES roots(id),chat TEXT NOT NULL REFERENCES chats(id),need_title INTEGER NOT NULL,need_branch INTEGER NOT NULL,proposal TEXT,session TEXT);
     CREATE TABLE IF NOT EXISTS archived_checkouts(root TEXT PRIMARY KEY REFERENCES roots(id),record TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY,chat TEXT REFERENCES chats(id),role TEXT NOT NULL,body TEXT NOT NULL,created INTEGER DEFAULT(unixepoch()));
@@ -110,7 +115,7 @@ pub fn root(db: &Connection, key: &str) -> Result<PathBuf> {
 }
 pub fn workspace_environment(db: &Connection, key: &str) -> Result<Vec<(String, String)>> {
     let (id,name,path,repo,base,order):(String,String,String,String,String,u32)=db.query_row(
-        "SELECT spaces.id,spaces.name,roots.path,repos.path,roots.base,spaces.rowid FROM roots JOIN repos ON repos.id=roots.repo JOIN spaces ON spaces.id=roots.space WHERE roots.id=?",
+        "SELECT spaces.id,spaces.name,roots.path,coalesce((SELECT b.path FROM project_backings b JOIN root_storage rs ON rs.root=roots.id WHERE b.repo=repos.id),repos.path),roots.base,spaces.rowid FROM roots JOIN repos ON repos.id=roots.repo JOIN spaces ON spaces.id=roots.space WHERE roots.id=?",
         [key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(err)?;
     let mut entries = vec![
         ("CONDUCTOR_WORKSPACE_ID".into(), id),
@@ -193,10 +198,10 @@ pub fn setting(db: &Connection, key: &str) -> String {
 pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
     match op {
         "state" => Ok(json!({
-            "repos":rows(db,"SELECT * FROM repos ORDER BY name",[])?,
+            "repos":rows(db,"SELECT p.*,COALESCE(h.opened,0) AS opened FROM repos p LEFT JOIN project_recents h ON h.repo=p.id ORDER BY name",[])?,
             "spaces":rows(db,"SELECT * FROM spaces ORDER BY pinned DESC,created DESC,rowid DESC",[])?,
             "roots":rows(db,"SELECT id,space,repo,path,branch,base,'local' AS kind,NULL AS host,EXISTS(SELECT 1 FROM workspace_naming WHERE root=roots.id) AS naming FROM roots UNION ALL SELECT id,space,NULL,path,'','','ssh',host,0 FROM remote_roots",[])?,
-            "chats":rows(db,"SELECT id,root,name,provider FROM chats ORDER BY rowid",[])?,
+            "chats":rows(db,"SELECT c.id,c.root,c.name,c.provider,m.model,m.effort,m.fast FROM chats c LEFT JOIN chat_model m ON m.chat=c.id ORDER BY c.rowid",[])?,
             "repoPrefs":rows(db,"SELECT * FROM repo_prefs",[])?,
             "settings":rows(db,"SELECT * FROM settings",[])?
         })),
@@ -208,12 +213,19 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
             let key = id();
             let provider = v["provider"].as_str().unwrap_or("codex");
             crate::agent::validate_provider(provider)?;
-            db.execute(
+            let tx = db.unchecked_transaction().map_err(err)?;
+            tx.execute(
                 "INSERT INTO chats(id,root,name,provider) VALUES(?,?,?,?)",
                 params![key, arg(v, "root")?, "New chat", provider],
             )
             .map_err(err)?;
+            crate::models::save(&tx, &key, &v["options"])?;
+            tx.commit().map_err(err)?;
             Ok(json!(key))
+        }
+        "chat_model" => {
+            crate::models::save(db, arg(v, "chat")?, &v["options"])?;
+            Ok(Value::Null)
         }
         "rename_chat" => {
             db.execute(
@@ -255,6 +267,7 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
                 "icon",
                 "archive_script",
                 "run_mode",
+                "sidebar_hidden",
             ]
             .contains(&k)
             {
@@ -265,6 +278,33 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
                 params![arg(v, "repo")?, k, v["value"].as_str().unwrap_or("")],
             )
             .map_err(err)?;
+            Ok(Value::Null)
+        }
+        "repo_remove" => {
+            let repo = arg(v, "repo")?;
+            let tx =
+                rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+                    .map_err(err)?;
+            let in_use: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM roots WHERE repo=?)",
+                    [repo],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            if in_use {
+                return Err("This project has workspaces. Hide it to keep them accessible.".into());
+            }
+            for sql in [
+                "DELETE FROM project_imports WHERE repo=?",
+                "DELETE FROM project_recents WHERE repo=?",
+                "DELETE FROM project_backings WHERE repo=?",
+                "DELETE FROM repo_prefs WHERE repo=?",
+                "DELETE FROM repos WHERE id=?",
+            ] {
+                tx.execute(sql, [repo]).map_err(err)?;
+            }
+            tx.commit().map_err(err)?;
             Ok(Value::Null)
         }
         "repo_settings" => {
@@ -293,6 +333,7 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
                 "sound",
                 "manual_order",
                 "space_order",
+                "storage_root",
                 "long_paste",
                 "strip_praise",
                 "motion",
@@ -323,6 +364,12 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
                 return Err("Unknown setting".into());
             }
             let value = v["value"].as_str().unwrap_or("");
+            if k == "storage_root"
+                && !value.is_empty()
+                && (!Path::new(value).is_absolute() || !Path::new(value).is_dir())
+            {
+                return Err("Choose an existing workspace folder".into());
+            }
             let tx = db.unchecked_transaction().map_err(err)?;
             if k == "update_mode" {
                 if !["notify", "auto", "manual"].contains(&value) {

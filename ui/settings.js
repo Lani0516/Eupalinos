@@ -1,4 +1,4 @@
-import { $, esc, icon, call, providers, toast } from "./common.js";
+import { agentLogo, $, esc, icon, call, providers, toast } from "./common.js";
 import { checkUpdates, updateStatus } from "./updates.js";
 import { L, t } from "./locale.js";
 import { open as choosePath } from "@tauri-apps/plugin-dialog";
@@ -30,7 +30,7 @@ const pages = [
   [
     "Agents & environment",
     [
-      ["agents", "Agents", "Bot"],
+      ["agents", "Agents", "Cpu"],
       ["environment", "Environment", "KeyRound"],
     ],
   ],
@@ -158,6 +158,17 @@ export function createSettings(ctx) {
     line(title, desc, toggle(k, on(k), title), hint);
   function pathControl(key, value, label, placeholder) {
     return `<div class="path-control">${input(key, value, label, placeholder)}<button type="button" class="pref-button" data-browse="${attr(key)}" aria-label="${attr(L("Browse for ", "瀏覽並選擇") + label)}" title="${t("Browse…")}">${icon("FolderOpen", 16)}</button></div>`;
+  }
+  function storageFolder() {
+    const label = L("Workspace folder", "工作區根目錄");
+    return line(
+      label,
+      L(
+        "New checkouts are created under projects in this folder.",
+        "新工作區會放在此資料夾的 projects 目錄下。",
+      ),
+      pathControl("storage_root", val("storage_root"), label, "~/Eupalinos"),
+    );
   }
   function detection(id = agentPage) {
     const path = found?.find((p) => p.id === id)?.path;
@@ -361,10 +372,10 @@ export function createSettings(ctx) {
           ) +
           switches(
             "rainbow",
-            L("Composer focus outline", "輸入區焦點外框"),
+            L("Ultra composer outline", "Ultra 彩虹外框"),
             L(
-              "Use a colored outline while composing a message.",
-              "撰寫訊息時，以彩色外框標示焦點。",
+              "Show a rainbow outline when reasoning effort is Ultra.",
+              "推理強度設為 Ultra 時，顯示彩虹外框。",
             ),
           )
         );
@@ -404,7 +415,7 @@ export function createSettings(ctx) {
           )
             .map(([k, n]) => {
               const model = val("model_" + k, s.settings.model || "");
-              return `<details class="model-override"><summary><span>${n}</span><span data-model-value="${k}">${esc(model || t("CLI default"))}</span>${icon("ChevronDown", 14)}</summary>${line(
+              return `<details class="model-override"><summary><span>${agentLogo(k)}${n}</span><span data-model-value="${k}">${esc(model || t("CLI default"))}</span>${icon("ChevronDown", 14)}</summary>${line(
                 L(n + " model ID", n + " 模型 ID"),
                 L(
                   "Leave empty to use this agent’s default.",
@@ -483,7 +494,7 @@ export function createSettings(ctx) {
           )
             .map(
               ([id, name]) =>
-                `<button type="button" data-agent="${id}" class="${id === provider ? "on" : ""}" aria-pressed="${id === provider}">${name}</button>`,
+                `<button type="button" data-agent="${id}" class="${id === provider ? "on" : ""}" aria-pressed="${id === provider}">${agentLogo(id)}${name}</button>`,
             )
             .join(
               "",
@@ -511,6 +522,7 @@ export function createSettings(ctx) {
       }
       case "environment":
         return (
+          storageFolder() +
           line(
             L("Environment file", "環境變數檔"),
             L(
@@ -663,6 +675,19 @@ export function createSettings(ctx) {
                   ["folder", L("Folder", "資料夾")],
                 ],
                 t("Repository"),
+              ),
+            ) +
+            line(
+              L("Sidebar visibility", "側欄顯示"),
+              "",
+              select(
+                "repo.sidebar_hidden",
+                rp(id, "sidebar_hidden") || "off",
+                [
+                  ["off", t("Show in sidebar")],
+                  ["on", t("Hide from sidebar")],
+                ],
+                L("Sidebar visibility", "側欄顯示"),
               ),
             ) +
             line(L("Root path", "根目錄"), "", `<code>${esc(r.path)}</code>`);
@@ -847,7 +872,7 @@ export function createSettings(ctx) {
     ];
     const body =
       step === 0
-        ? `<p>${L("Choose how Eupalinos looks on this Mac.", "選擇在這台 Mac 上使用的語言和配色。")}</p>${line(t("Language"), "", select("language", val("language", "system"), languages(), t("Language")))}<h3>${t("Theme")}</h3>${choiceCards("theme", themes(), val("theme", "system"))}`
+        ? `<p>${L("Choose how Eupalinos looks on this Mac.", "選擇在這台 Mac 上使用的語言和配色。")}</p>${line(t("Language"), "", select("language", val("language", "system"), languages(), t("Language")))}<h3>${t("Theme")}</h3>${choiceCards("theme", themes(), val("theme", "system"))}${storageFolder()}`
         : step === 1
           ? `<div class="tour-preview" aria-hidden="true"><div><b>${icon("FolderGit2", 15)} orbit</b><i></i><i></i></div><div><i></i><i></i><i></i><span></span></div><div><b>${icon("Files", 13)}</b><i></i><i></i><b>${icon("Terminal", 13)}</b></div></div>
     ${[
@@ -988,7 +1013,7 @@ export function createSettings(ctx) {
         const key = b.dataset.browse,
           owner = page;
         const path = await choosePath({
-          directory: false,
+          directory: key === "storage_root",
           multiple: false,
           title: b.getAttribute("aria-label"),
         });
