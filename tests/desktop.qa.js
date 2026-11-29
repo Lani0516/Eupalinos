@@ -776,9 +776,7 @@
     );
     await click(".branch-options");
     const mainRow = el('[data-ref="refs/remotes/origin/main"]');
-    const localSidebar = el('[data-ref="feature/sidebar-navigation"]');
     const sidebarRef = "refs/remotes/origin/feature/sidebar-navigation";
-    const remoteSidebar = el(`[data-ref="${sidebarRef}"]`);
     assert(
       document.activeElement === el(".branch-search input") &&
         el(".base-trigger strong").textContent === "main" &&
@@ -786,15 +784,6 @@
         mainRow.querySelector("small").textContent === "default" &&
         !el('[data-ref="main"]'),
       "The picker focuses search and shows one main while selecting the remote default",
-    );
-    assert(
-      localSidebar?.querySelector(".ref-name").textContent ===
-        remoteSidebar?.querySelector(".ref-name").textContent &&
-        localSidebar.querySelector("small").textContent === "Local" &&
-        remoteSidebar.querySelector("small").textContent === "origin" &&
-        el('[data-ref="refs/remotes/origin/release/stable"] .ref-name')
-          .textContent === "release/stable",
-      "Remote names omit the prefix and divergent branches show their source",
     );
     await call("qa_capture", { name: "branch-picker" });
     assert(
@@ -806,6 +795,17 @@
       document.activeElement.hasAttribute("data-ref") &&
         !!el('[data-ref="topic/qa-085"]'),
       "More branches load in place with keyboard focus at the next page",
+    );
+    const localSidebar = el('[data-ref="feature/sidebar-navigation"]');
+    const remoteSidebar = el(`[data-ref="${sidebarRef}"]`);
+    assert(
+      localSidebar?.querySelector(".ref-name").textContent ===
+        remoteSidebar?.querySelector(".ref-name").textContent &&
+        localSidebar.querySelector("small").textContent === "Local" &&
+        remoteSidebar.querySelector("small").textContent === "origin" &&
+        el('[data-ref="refs/remotes/origin/release/stable"] .ref-name')
+          .textContent === "release/stable",
+      "Remote names omit the prefix and divergent branches show their source",
     );
     text(el(".branch-search input"), "qa-085");
     assert(
