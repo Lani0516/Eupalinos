@@ -926,11 +926,77 @@
     );
     text(el("#prompt"), "Apply the change and summarize it.");
     await action("send");
+    const running = await until(
+      () =>
+        el(".activity-preview .activity-tool.current")?.closest(
+          ".run-activity",
+        ),
+      "Live command preview",
+    );
+    const turnKey = running.querySelector("details").dataset.turn;
+    const history = () => el(`.activity-history[data-turn="${turnKey}"]`);
+    assert(
+      running
+        .querySelector("summary")
+        .textContent.includes("2 tool calls, 1 message") &&
+        running
+          .querySelector(".activity-preview .tool-detail")
+          .textContent.includes("git diff -- src/navigation.ts") &&
+        running
+          .querySelector(".activity-preview .activity-note")
+          .textContent.includes("workspace selection") &&
+        running.querySelector(".activity-preview .tool-name").textContent ===
+          "Bash",
+      "One activity group shows the public progress message and the real running command",
+    );
+    const timerText = running.querySelector(".run-clock time").textContent;
+    await until(
+      () => el(".run-clock time")?.textContent !== timerText,
+      "Visible elapsed time advances without a CLI event",
+    );
+    const animated = document.documentElement.dataset.motion === "on";
+    assert(
+      (getComputedStyle(el(".run-spinner circle")).animationName ===
+        "run-dot") ===
+        animated,
+      "The elapsed indicator follows the appearance motion preference",
+    );
+    await call("qa_capture", { name: "agent-activity" });
+    history().querySelector("summary").click();
+    assert(
+      history().open &&
+        history().querySelector(".file-extension").textContent === "TS" &&
+        history().querySelector(".file-detail").title === "src/navigation.ts",
+      "Expanded history identifies the edited file and its type",
+    );
     await until(
       async () =>
         (await call("history", { chat })).filter((m) => m.role === "assistant")
           .length === 2,
       "Resume same CLI conversation",
+    );
+    await until(
+      () =>
+        history()?.querySelector(".run-duration") &&
+        !el(".run-clock") &&
+        el("#view .message.assistant:last-child")?.textContent.includes(
+          "retain the selected workspace",
+        ),
+      "Finished turn replaces its live clock and presents the final Markdown",
+    );
+    assert(
+      history().open &&
+        history().querySelectorAll(".activity-tool").length === 2 &&
+        history().querySelectorAll(".current").length === 0 &&
+        !history().textContent.includes("retain the selected workspace"),
+      "Tool completions preserve manual expansion, count once, and keep the final answer separate",
+    );
+    const frozenTime =
+      history().querySelector(".run-duration time").textContent;
+    await delay(160);
+    assert(
+      history().querySelector(".run-duration time").textContent === frozenTime,
+      "Completed elapsed time stays fixed",
     );
     assert(
       (await call("checkpoints", { root })).length === 2,

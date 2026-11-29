@@ -94,6 +94,7 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
                 "first-run",
                 "composer",
                 "workspace-tools-chat",
+                "agent-activity",
                 "workspace-create",
                 "branch-picker",
                 "workspace-close",
