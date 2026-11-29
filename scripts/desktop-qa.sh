@@ -33,6 +33,12 @@ git -C "$qa_dir/demo-library" branch topic/keyboard-navigation
 git -C "$qa_dir/fixture" branch feature/sidebar-navigation
 git -C "$qa_dir/fixture" branch release/preview
 git -C "$qa_dir/fixture" tag release/preview
+fixture_tree="$(git -C "$qa_dir/origin.git" rev-parse 'HEAD^{tree}')"
+remote_sidebar="$(git -C "$qa_dir/origin.git" -c user.name=Fixture -c user.email=fixture@localhost -c commit.gpgsign=false commit-tree "$fixture_tree" -p HEAD -m "Remote navigation")"
+git -C "$qa_dir/origin.git" update-ref refs/heads/feature/sidebar-navigation "$remote_sidebar"
+git -C "$qa_dir/origin.git" branch release/stable
+git -C "$qa_dir/fixture" fetch -q "$qa_dir/origin.git" 'refs/heads/*:refs/remotes/origin/*'
+git -C "$qa_dir/fixture" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 project="$qa_dir/picker-home/Projects/remote folder's project"
 mkdir -p "$project/src"
 cat > "$project/src/workspace.ts" <<'SOURCE'

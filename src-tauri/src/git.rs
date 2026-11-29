@@ -375,7 +375,7 @@ pub fn dispatch(db: &mut Connection, workspaces: &Path, op: &str, v: &Value) -> 
             path,
             &[
                 "for-each-ref",
-                "--format=%(refname)%09%(refname:short)%09%(symref)",
+                "--format=%(refname)%09%(refname:short)%09%(symref)%09%(objectname)",
                 "refs/heads",
                 "refs/remotes",
                 "refs/tags",
@@ -387,7 +387,10 @@ pub fn dispatch(db: &mut Connection, workspaces: &Path, op: &str, v: &Value) -> 
             let Some((full, rest)) = line.split_once('\t') else {
                 continue;
             };
-            let Some((short, symbolic)) = rest.split_once('\t') else {
+            let Some((short, rest)) = rest.split_once('\t') else {
+                continue;
+            };
+            let Some((symbolic, oid)) = rest.split_once('\t') else {
                 continue;
             };
             let tag = full.starts_with("refs/tags/");
@@ -398,8 +401,19 @@ pub fn dispatch(db: &mut Connection, workspaces: &Path, op: &str, v: &Value) -> 
                 continue;
             }
             let label = full.splitn(3, '/').nth(2).unwrap_or(short);
-            let value = if tag || short != label { full } else { short };
-            entries.push(json!({"label":label,"value":value,"short":short,"tag":tag}));
+            let (remote, label) = full
+                .strip_prefix("refs/remotes/")
+                .and_then(|name| name.split_once('/'))
+                .map_or((None, label), |(remote, name)| (Some(remote), name));
+            let value = if tag || remote.is_some() || short != label {
+                full
+            } else {
+                short
+            };
+            entries.push(json!({
+                "label":label,"value":value,"short":short,"tag":tag,
+                "refname":full,"remote":remote,"oid":oid,
+            }));
         }
         return Ok(
             json!({"base":default_base(path)?,"branches":branches,"refs":entries,"rules":branch_rules::read(path)}),

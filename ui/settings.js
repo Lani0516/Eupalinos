@@ -464,12 +464,7 @@ export function createSettings(ctx) {
               "Leave empty to use the repository’s default branch.",
               "留空時使用儲存庫的預設分支。",
             ),
-            input(
-              "default_base",
-              val("default_base"),
-              t("Start from"),
-              "origin/main",
-            ),
+            input("default_base", val("default_base"), t("Start from"), "main"),
           ) +
           line(
             L("New branch prefix", "新分支前綴"),
@@ -577,7 +572,7 @@ export function createSettings(ctx) {
                 "repo.base",
                 rp(id, "base"),
                 t("Branch"),
-                val("default_base", "origin/main"),
+                val("default_base") || "main",
               ),
             ) +
             line(

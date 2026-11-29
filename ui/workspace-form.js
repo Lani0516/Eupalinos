@@ -138,25 +138,51 @@ export function openWorkspaceForm({
   function select(ref) {
     base.value = ref.value;
     trigger.querySelector("strong").textContent = ref.label;
-    trigger.title = baseLabel + " · " + ref.label;
+    trigger.title = baseLabel + " · " + (ref.short || ref.label);
   }
   function draw() {
     const q = search.value.trim().toLowerCase();
+    const commitsByName = new Map();
+    for (const ref of refs) {
+      if (ref.tag || !ref.oid) continue;
+      const previous = commitsByName.get(ref.label);
+      commitsByName.set(
+        ref.label,
+        previous === undefined || previous === ref.oid ? ref.oid : null,
+      );
+    }
     const items = refs.filter(
-      (r) => r.tag === (tab === "tags") && r.label.toLowerCase().includes(q),
+      (r) =>
+        r.tag === (tab === "tags") &&
+        [r.label, r.short, r.refname].some((name) =>
+          name?.toLowerCase().includes(q),
+        ),
     );
     items.sort(
       (a, b) =>
         Number(b.value === base.value) - Number(a.value === base.value) ||
         Number(b.value === defaultRef) - Number(a.value === defaultRef),
     );
+    const shown = new Set();
+    const rows = [];
+    for (const ref of items) {
+      // Sorting gives the selected ref, then the default, priority among equivalent starts.
+      if (!ref.tag && ref.oid) {
+        const key = `${ref.label}\0${ref.oid}`;
+        if (shown.has(key)) continue;
+        shown.add(key);
+      }
+      const note = [];
+      if (!ref.tag && commitsByName.get(ref.label) === null)
+        note.push(ref.remote || L("Local", "本機"));
+      if (ref.value === defaultRef) note.push(L("default", "預設"));
+      const selected = ref.value === base.value;
+      rows.push(
+        `<button type="button" data-ref="${esc(ref.value)}" title="${esc(ref.short || ref.label)}" aria-pressed="${selected}"><span>${selected ? icon("Check", 14) : ""}</span><span class="ref-name">${esc(ref.label)}</span>${note.length ? `<small>${esc(note.join(" · "))}</small>` : ""}</button>`,
+      );
+    }
     results.innerHTML =
-      items
-        .map(
-          (r) =>
-            `<button type="button" data-ref="${esc(r.value)}" aria-pressed="${r.value === base.value}"><span>${r.value === base.value ? icon("Check", 14) : ""}</span><span>${esc(r.label)}</span>${r.value === defaultRef ? `<small>${L("default", "預設")}</small>` : ""}</button>`,
-        )
-        .join("") || `<p role="status">${t("No matches.")}</p>`;
+      rows.join("") || `<p role="status">${t("No matches.")}</p>`;
     for (const b of tabs) {
       const on = b.dataset.refTab === tab;
       b.setAttribute("aria-selected", String(on));
@@ -205,20 +231,16 @@ export function openWorkspaceForm({
       refs = data.refs;
       const match = (name) =>
         name &&
-        refs.find(
-          (r) =>
-            r.value === name ||
-            r.short === name ||
-            (!r.tag && r.label === name),
-        );
+        (refs.find((r) => r.refname === name) ||
+          refs.find(
+            (r) =>
+              r.short === name || (!r.tag && !r.remote && r.label === name),
+          ) ||
+          refs.find((r) => r.refname === `refs/remotes/${name}`) ||
+          refs.find((r) => r.remote === "origin" && r.label === name));
       defaultRef = match(data.base)?.value || data.base;
-      const projectBase = data.rules.base;
-      const preferred =
-        baseFor(
-          id,
-          match(projectBase)?.value ||
-            match(projectBase && "origin/" + projectBase)?.value,
-        ) || data.base;
+      const projectBase = match(data.rules.base)?.value;
+      const preferred = baseFor(id, projectBase) || data.base;
       const initial = match(preferred) || {
         value: preferred,
         label: preferred,
