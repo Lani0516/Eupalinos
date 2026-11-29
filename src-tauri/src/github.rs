@@ -1,4 +1,5 @@
-//! Read-only GitHub integration. Authentication and installation use the user's own CLI.
+//! GitHub integration. Publishing is restricted to the explicitly reviewed PR workflow.
+mod pr;
 use crate::db::{self, arg, err, Result};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -210,6 +211,8 @@ fn open_url(url: &str) -> Result<()> {
 }
 pub fn dispatch(db: &Connection, dir: &Path, op: &str, v: &Value) -> Result<Value> {
     match op {
+        "github_pr_preview" => pr::preview(db, dir, arg(v, "root")?),
+        "github_create_pr" => pr::create(db, dir, v),
         "github_status" => status(db, dir),
         "github_avatar" => {
             use base64::{engine::general_purpose::STANDARD, Engine};

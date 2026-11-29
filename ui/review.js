@@ -17,6 +17,18 @@ let epoch = 0;
 export async function inspector(s) {
   const token = ++epoch,
     root = s.root?.id;
+  if (s.space?.archived) {
+    $("#githead").textContent = s.root?.branch || t("Source control");
+    $("#inspect-tabs").innerHTML = "";
+    $("#inspect-content").innerHTML = empty(
+      "Archive",
+      L(
+        "Restore this workspace to open its files.",
+        "還原工作區即可開啟檔案。",
+      ),
+    );
+    return;
+  }
   $("#githead").innerHTML =
     `<span class="branch-label">${icon("GitBranch", 15)}${esc(s.root?.branch || t("Source control"))}</span>${root ? button("gitmenu", "Ellipsis", "Git actions") : ""}`;
   $("#inspect-tabs").innerHTML =

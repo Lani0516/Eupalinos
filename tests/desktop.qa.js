@@ -163,15 +163,41 @@
       "NAC logo renders from the bundled SVG",
     );
     const r = await call("repo_add", { path: dir + "/fixture" });
+    const secondRepo = await call("repo_add", { path: dir + "/demo-library" });
     await call("setting", { key: "codex", value: dir + "/fixture-agent" });
     await action("preferences");
     await click('[data-page="agents"]');
+    await click('[data-agent="claude"]');
+    assert(
+      el(".agent-detection").textContent.includes("Executable not found") &&
+        el('[data-browse="claude"]'),
+      "Missing agent offers an executable picker on the same page",
+    );
+    await click('[data-agent="codex"]');
     await choice('[data-pref="codex"]', dir + "/fixture-agent");
     assert(
       (await call("providers")).find((p) => p.id === "codex")?.path ===
         dir + "/fixture-agent",
       "Only the deterministic fixture is executable",
     );
+    await until(
+      () =>
+        el(".agent-state.detected code")?.textContent ===
+        dir + "/fixture-agent",
+      "Show detected executable",
+    );
+    await call("qa_capture", { name: "settings-agents" });
+    await click('[data-x="auto-agent"]');
+    await until(
+      () => el(".agent-detection").textContent.includes("Executable not found"),
+      "Reset detection",
+    );
+    assert(
+      el('[data-pref="codex"]').value === "" &&
+        el('[data-x="auto-agent"]').disabled,
+      "Automatic detection clears the override and rechecks availability",
+    );
+    await choice('[data-pref="codex"]', dir + "/fixture-agent");
     await click('[data-page="account"]');
     await click('[data-x="gh-refresh"]');
     await until(
@@ -219,6 +245,20 @@
       "Search matches control labels",
     );
     await click('.pref-result[data-page="models"]');
+    await click('.model-override:has([data-pref="model_claude"]) summary');
+    await choice('[data-pref="model_claude"]', "fixture-model");
+    assert(
+      el('[data-model-value="claude"]').textContent === "fixture-model" &&
+        (await call("state")).settings.some(
+          (x) => x.key === "model_claude" && x.value === "fixture-model",
+        ),
+      "A provider model override updates its summary and saved setting",
+    );
+    await choice('[data-pref="model_claude"]', "");
+    assert(
+      el('[data-model-value="claude"]').textContent === "CLI default",
+      "Clearing the model override restores the CLI default",
+    );
     text(el("#settings-search"), "reasoning");
     el("#settings-search").focus();
     el("#settings-search").dispatchEvent(
@@ -246,6 +286,14 @@
         !matchMedia("(prefers-reduced-motion: reduce)").matches,
       "Settings navigation animates according to the system preference",
     );
+    await click('[data-choice="theme"][data-value="light"]');
+    assert(
+      document.documentElement.dataset.theme === "light" &&
+        el('[data-choice="theme"][aria-pressed="true"]').dataset.value ===
+          "light",
+      "Appearance previews apply the selected theme immediately",
+    );
+    await click('[data-choice="theme"][data-value="slate"]');
     const rainbow = '[data-toggle="rainbow"]';
     el(rainbow).focus();
     await click(rainbow);
@@ -268,6 +316,7 @@
       "Turning transitions off takes effect immediately and is saved",
     );
     await choice('[data-pref="language"]', "zh-Hant");
+    await call("qa_capture", { name: "settings-appearance" });
     await click('[data-x="back"]');
     await until(() => !el("#layout").inert, "Close localized settings");
     await click('#brand [data-action="search"]');
@@ -348,6 +397,48 @@
       () => !el("#layout").inert,
       "Close settings before using the sidebar",
     );
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "/",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    const shortcutFilter = await until(
+      () => el("#shortcut-filter"),
+      "Open shortcut help with Command-/",
+    );
+    text(shortcutFilter, "cmd+n");
+    assert(
+      el(".shortcut-row:not([hidden]) h3")?.textContent === "New workspace" &&
+        document.querySelectorAll(".shortcut-row:not([hidden])").length === 1,
+      "Shortcut search accepts key names",
+    );
+    text(shortcutFilter, "missing-command");
+    assert(
+      !el("#shortcut-empty").hidden,
+      "Shortcut search explains an empty result",
+    );
+    shortcutFilter.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    assert(
+      shortcutFilter.value === "" && document.activeElement === shortcutFilter,
+      "Escape clears the shortcut filter before leaving settings",
+    );
+    await call("qa_capture", { name: "settings-shortcuts" });
+    await click('[data-x="back"]');
+    await click('.home-sources [data-location="remote"]');
+    assert(
+      el("#picker-location").value === "remote" && el("#picker-search"),
+      "Remote home entry opens the SSH host search directly",
+    );
+    await click('#project-picker [data-pick="cancel"]');
     const toggle = '[data-action="repo-toggle"][data-id="my-workspaces"]';
     const projects = el("#workspace-projects");
     const layout = el("#layout");
@@ -421,8 +512,122 @@
     );
     await click('[data-pick="repo"][data-value="' + r.id + '"]');
     await until(() => el('[name="branch"]'), "Workspace form");
-    text(el('[name="name"]'), "Workspace navigation");
+    await until(() => !el(".base-trigger").disabled, "Branch list ready");
+    const draftBox = el('[name="draft"]');
+    assert(
+      document.activeElement === draftBox &&
+        el("#base-picker").hidden &&
+        !el('[name="name"]').getClientRects().length &&
+        draftBox.getBoundingClientRect().height >= 110 &&
+        el("#dialog").clientWidth > 650,
+      "New workspace opens with a wide focused prompt and checkout options tucked away",
+    );
+    await call("qa_capture", { name: "workspace-create" });
+    text(draftBox, "修正導覽\n保留選取狀態");
+    assert(
+      !el('[name="name"]').value &&
+        !el('[name="branch"]').value &&
+        el('[name="branch"]').placeholder === "Let the agent name it",
+      "Typing a multiline Chinese prompt leaves both agent decisions open",
+    );
+    const draft = "Make the sidebar easier to navigate with the keyboard.";
+    text(draftBox, draft);
+    await click(".branch-options");
+    assert(
+      document.activeElement === el(".branch-search input") &&
+        el('[data-ref="main"] small').textContent === "default",
+      "Branch button opens a focused picker with the default marked",
+    );
+    await call("qa_capture", { name: "branch-picker" });
+    await click('[data-ref-tab="tags"]');
+    await click('[data-ref="refs/tags/release/preview"]');
+    assert(
+      el('[name="base"]').value === "refs/tags/release/preview" &&
+        el("#base-picker").hidden,
+      "Picking a tag stores the fully qualified starting ref",
+    );
+    await click(".base-trigger");
+    await click('[data-ref-tab="branches"]');
+    await click('[data-ref="refs/heads/release/preview"]');
+    assert(
+      el('[name="base"]').value === "refs/heads/release/preview",
+      "A same-named branch and tag select different Git refs",
+    );
+    await click(".base-trigger");
+    await click(".ref-overrides summary");
+    text(el('[name="name"]'), "修正導覽");
     text(el('[name="branch"]'), "work/navigation");
+    await choice('[name="provider"]', "claude");
+    await choice('[name="repo"]', secondRepo.id);
+    await until(() => !el(".base-trigger").disabled, "Second repository ready");
+    assert(
+      el('[name="draft"]').value === draft &&
+        el('[name="name"]').value === "修正導覽" &&
+        el('[name="branch"]').value === "work/navigation" &&
+        el('[name="provider"]').value === "claude",
+      "Changing repositories preserves the name, edited branch and agent",
+    );
+    await choice('[name="repo"]', r.id);
+    await choice('[name="provider"]', "codex");
+    await until(
+      () => !el(".base-trigger").disabled,
+      "Original repository ready",
+    );
+    text(el('[name="name"]'), "Workspace navigation");
+    await click(".base-trigger");
+    const searchBranch = el(".branch-search input");
+    text(searchBranch, "no-such-ref");
+    assert(
+      !el(".branch-results button") &&
+        el(".branch-results").textContent.includes("No matches"),
+      "An empty branch search keeps the form open",
+    );
+    searchBranch.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    assert(
+      el("#base-picker").hidden &&
+        el("#dialog").open &&
+        document.activeElement === el(".base-trigger"),
+      "Escape returns to the branch trigger with the workspace intact",
+    );
+    await click(".base-trigger");
+    text(searchBranch, "sidebar");
+    searchBranch.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    assert(
+      document.activeElement.dataset.ref === "feature/sidebar-navigation",
+      "Arrow keys focus a filtered branch",
+    );
+    document.activeElement.click();
+    assert(
+      el('[name="base"]').value === "feature/sidebar-navigation" &&
+        document.activeElement === el(".base-trigger"),
+      "Choosing a result sets the starting branch and restores focus",
+    );
+    text(el('[name="branch"]'), "main");
+    await click("#dialog [type=submit]");
+    await until(
+      () => el(".dialog-error:not([hidden])"),
+      "Branch collision reported inline",
+    );
+    assert(
+      el("#dialog").open &&
+        el('[name="draft"]').value === draft &&
+        !(await call("state")).spaces.length,
+      "A failed creation keeps the draft available for correction without creating a workspace",
+    );
+    text(el('[name="branch"]'), "work/navigation");
+    text(draftBox, "");
     await click("#dialog [type=submit]");
     await until(() => el("#prompt"), "Open chat");
     let state = await call("state");
@@ -430,9 +635,165 @@
       chat = state.chats[0].id;
     assert(
       state.roots[0].repo === r.id &&
-        state.roots[0].branch === "work/navigation",
+        state.roots[0].branch === "work/navigation" &&
+        state.roots[0].base === "feature/sidebar-navigation",
       "Create isolated worktree from UI",
     );
+    assert(
+      el("#prompt").value === "" && !(await call("history", { chat })).length,
+      "An empty Create opens a workspace without starting an agent turn",
+    );
+    text(el("#prompt"), "");
+    assert(
+      el(".send").disabled && !el("#chat-status").textContent.trim(),
+      "An empty chat keeps sending disabled and unreported metrics out of the composer",
+    );
+    await until(
+      () =>
+        el("#inspect-content").textContent.includes("Working tree is clean"),
+      "Workspace ready for screenshot",
+    );
+    await call("qa_capture", { name: "empty-chat" });
+    await action("draft-intro");
+    assert(
+      el("#prompt").value.startsWith("Explain how") &&
+        !el(".send").disabled &&
+        !(await call("history", { chat })).length,
+      "A chat starter opens an editable draft before sending",
+    );
+    text(el("#prompt"), "");
+    await click('#nav [data-action="create"]');
+    assert(
+      el(".workspace-bar") && el('[name="repo"]').value === r.id,
+      "New workspace in a project skips choosing the repository again",
+    );
+    await action("dismiss");
+    await click(
+      '#workspaces [data-action="create"][data-repo="' + secondRepo.id + '"]',
+    );
+    await until(() => !el("#dialog [type=submit]").disabled, "Composer ready");
+    const quick = el('[name="draft"]');
+    const quickText = "Brief fixture turn";
+    text(quick, quickText);
+    assert(
+      !el('[name="branch"]').value &&
+        el('[name="base"]').value === "integration" &&
+        el("#base-picker").hidden,
+      "The project supplies the starting ref before the agent chooses a name",
+    );
+    const pressEnter = (field, extra) =>
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+          ...extra,
+        }),
+      );
+    assert(
+      pressEnter(quick, { isComposing: true }) &&
+        pressEnter(quick, { shiftKey: true }) &&
+        el("#dialog").open,
+      "IME confirmation and Shift+Enter keep the prompt open",
+    );
+    pressEnter(quick);
+    pressEnter(quick);
+    await until(
+      () =>
+        el(".naming-status") &&
+        el(".thread .message.user")?.textContent === quickText,
+      "Chat opens and displays the real prompt while the agent chooses names",
+    );
+    await until(
+      () => el("#view").textContent.includes("Brief turn finished."),
+      "Create and send from one prompt",
+    );
+    const quickState = await call("state");
+    const created = quickState.spaces.filter(
+      (w) => w.name === "工作區鍵盤導覽",
+    );
+    const quickRoot = quickState.roots.find((r) => r.space === created[0]?.id);
+    const quickChat = quickState.chats.find((c) => c.root === quickRoot?.id);
+    assert(
+      created.length === 1 &&
+        quickRoot?.repo === secondRepo.id &&
+        quickRoot.branch === "topic/keyboard-navigation-2" &&
+        quickChat.name === created[0].name &&
+        quickRoot.base === "integration" &&
+        (await call("history", { chat: quickChat.id })).filter(
+          (m) => m.role === "user" && m.body === quickText,
+        ).length === 1,
+      "The naming session resumes on its chosen branch with one visible user prompt",
+    );
+    await call("setting", { key: "branch_prefix", value: "personal/" });
+    await call("repo_pref", {
+      repo: secondRepo.id,
+      key: "prefix",
+      value: "team/",
+    });
+    await call("repo_pref", {
+      repo: secondRepo.id,
+      key: "base",
+      value: "main",
+    });
+    await action("preferences");
+    await click('[data-x="back"]');
+    await click('#nav [data-action="create"]');
+    await until(
+      () => el('[name="base"]').value === "main",
+      "Read saved repository settings",
+    );
+    assert(
+      el('[name="base"]').value === "main" && !el('[name="branch"]').value,
+      "The repository base override applies while branch naming stays automatic",
+    );
+    await choice('[name="repo"]', r.id);
+    await until(
+      () => !el(".base-trigger").disabled,
+      "Load repository without a guide",
+    );
+    assert(
+      !el('[name="name"]').value && !el('[name="branch"]').value,
+      "Changing repositories preserves both empty name overrides",
+    );
+    await choice('[name="repo"]', secondRepo.id);
+    await choice('[name="provider"]', "claude");
+    const retryText = "保留第一則訊息";
+    text(el('[name="draft"]'), retryText);
+    await click("#dialog [type=submit]");
+    await until(
+      () =>
+        el("#prompt")?.value === retryText &&
+        el("#toast").textContent.includes("saved as a draft"),
+      "Restore first message after CLI launch failure",
+    );
+    assert(
+      !(
+        await call("history", {
+          chat: (await call("state")).chats.find((c) => c.provider === "claude")
+            .id,
+        })
+      ).length && !el("#dialog").open,
+      "A failed agent launch leaves the first prompt editable in its created workspace",
+    );
+    await click(
+      '#workspaces [data-action="space"][data-id="' +
+        state.roots[0].space +
+        '"]',
+    );
+    await action("workspace-menu");
+    await action("attach-repo");
+    await until(
+      () => el(".base-trigger") && !el(".base-trigger").disabled,
+      "Prepare an additional checkout",
+    );
+    assert(
+      el('[name="repo"]').value === secondRepo.id &&
+        !el('[name="draft"]') &&
+        !el('[name="name"]'),
+      "Attaching another repository only asks for checkout options",
+    );
+    await action("dismiss");
     await until(
       () => el(".repo-toggle .portrait img"),
       "Render owner avatar in repository sidebar",
@@ -587,11 +948,28 @@
       async () => !(await call("active")).length,
       "Stop second fixture",
     );
+    const activeTerminal = await call("term_new", {
+      root: parallel.root,
+      kind: "shell",
+    });
+    await call("send", {
+      chat: parallel.chat,
+      prompt: "Hold this fixture turn",
+    });
+    const closeParallel = await call("workspace_close_preview", {
+      space: parallel.space,
+    });
     await call("space_edit", {
       space: parallel.space,
       field: "archived",
       value: true,
+      confirmation: closeParallel.token,
     });
+    assert(
+      !(await call("active")).includes(parallel.chat) &&
+        !(await call("term_list")).some((t) => t.id === activeTerminal.id),
+      "Confirmed closure stops the selected workspace's live agent and terminal",
+    );
     await action("chat");
     await click('[data-action="panel"][data-id="changes"]');
     await action("term-menu");
@@ -659,6 +1037,91 @@
     await click("#dialog [type=submit]");
     const before = await call("term_list");
     assert(before.length === 0, "Close terminal and release child");
+    const archiveData = {
+      space: state.roots.find((r) => r.id === root).space,
+      field: "archived",
+      value: true,
+    };
+    let dirtyMessage = "";
+    try {
+      await call("space_edit", archiveData);
+    } catch (e) {
+      dirtyMessage = String(e);
+    }
+    assert(
+      dirtyMessage.includes("uncommitted") &&
+        (await call("file", { root, path: "src/navigation.ts" })).text.includes(
+          "Preserve selection",
+        ),
+      "Archiving leaves pending edits and the checkout intact",
+    );
+    const closeRow =
+      '#workspaces [data-action="workspace-close"][data-id="' +
+      archiveData.space +
+      '"]';
+    await until(
+      () => el(closeRow)?.dataset.local === "true",
+      "Sidebar marks unpublished work",
+    );
+    el(closeRow).focus();
+    await until(() => {
+      const close = el(closeRow);
+      return (
+        document.activeElement === close &&
+        getComputedStyle(close.querySelector("svg")).visibility === "visible" &&
+        getComputedStyle(close.querySelector("i")).visibility === "hidden"
+      );
+    }, "Focus reveals the archive action in place of the dot");
+    await click(closeRow);
+    await until(() => el(".close-workspace"), "Review the selected workspace");
+    assert(
+      el(".close-workspace").textContent.includes("permanently discards") &&
+        el(".close-workspace").textContent.includes("Branch not published"),
+      "Close dialog explains local edits and an unpublished branch",
+    );
+    await Promise.all(
+      el("#dialog")
+        .getAnimations()
+        .map((a) => a.finished.catch(() => {})),
+    );
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    await call("qa_capture", { name: "workspace-close" });
+    await delay(250);
+    await action("dismiss");
+    assert(
+      (await call("file", { root, path: "scratch-local.txt" })).text.includes(
+        "Local working note",
+      ),
+      "Cancelling close keeps untracked files",
+    );
+    await click(closeRow);
+    await click(".pr-review");
+    await until(() => el(".pr-target"), "Review pull request destination");
+    assert(
+      el(".pr-target").textContent.includes("other-owner/fixture") &&
+        !el('[name="include"][value="scratch-local.txt"]').checked,
+      "PR review shows its destination and leaves new files selectable",
+    );
+    text(el('[name="title"]'), "Keep workspace navigation");
+    await click("#dialog [type=submit]");
+    await until(
+      () => el(".open-created-pr") || el(".dialog-error:not([hidden])"),
+      "Create fixture pull request",
+    );
+    assert(
+      el(".open-created-pr") && el("#dialog").textContent.includes("#42"),
+      "Selected working files are committed and pushed to a local bare remote before creating the fixture PR: " +
+        (el(".dialog-error")?.textContent || ""),
+    );
+    await action("dismiss");
+    assert(
+      (await call("file", { root, path: "scratch-local.txt" })).text.includes(
+        "Local working note",
+      ),
+      "Creating a PR keeps the workspace open and unselected files local",
+    );
     await action("workspace-menu");
     await action("pin");
     await until(
@@ -667,6 +1130,15 @@
     );
     await action("workspace-menu");
     await action("archive-toggle");
+    await until(
+      () => el(".close-workspace"),
+      "Confirm discarding uncommitted local files",
+    );
+    await click("#dialog [type=submit]");
+    await until(
+      () => !el("#dialog").open && !el("#prompt"),
+      "Confirmed archive closes the workspace",
+    );
     await action("archive");
     await until(
       () => el("#view").textContent.includes("Workspace navigation"),
@@ -675,7 +1147,18 @@
     assert(
       (await call("state")).spaces.find((w) => w.id === state.roots[0].space)
         .archived === 1,
-      "Archive retains workspace",
+      "Archive retains the workspace record",
+    );
+    let missing = false;
+    try {
+      await call("file", { root, path: "src/navigation.ts" });
+    } catch (e) {
+      missing = String(e).includes("directory is missing");
+    }
+    assert(
+      missing &&
+        (await call("history", { chat })).some((m) => m.role === "assistant"),
+      "Archive removes the actual checkout and retains the transcript",
     );
     await click(
       '#view [data-action="space"][data-id="' +
@@ -696,6 +1179,25 @@
         (w) => w.id === state.roots.find((r) => r.id === root).space,
       )?.archived === 0,
       "Restore archived worktree",
+    );
+    assert(
+      (await call("file", { root, path: "src/navigation.ts" })).text.includes(
+        "Preserve selection",
+      ),
+      "Restore recreates the checkout with its committed files",
+    );
+    let discarded = false;
+    try {
+      await call("file", { root, path: "scratch-local.txt" });
+    } catch {
+      discarded = true;
+    }
+    assert(
+      discarded &&
+        (await call("workspace_signals", { spaces: [archiveData.space] }))[
+          archiveData.space
+        ] === false,
+      "Restoring keeps the published commit and leaves discarded files out of the synced workspace",
     );
     assert(
       (await call("term_list")).some(
@@ -885,6 +1387,40 @@
       "A long attachment name leaves its remove button inside the composer",
     );
     await call("qa_capture", { name: "composer" });
+    const dropped = new DataTransfer();
+    for (const name of [
+      "notes.md",
+      "example.txt",
+      "changes.md",
+      "review.txt",
+    ]) {
+      dropped.items.add(
+        new File(["Fixture attachment"], name, { type: "text/plain" }),
+      );
+    }
+    el(".composer-box").dispatchEvent(
+      new DragEvent("drop", {
+        dataTransfer: dropped,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await until(
+      () => document.querySelectorAll(".chip").length === 5,
+      "Import five attachments",
+    );
+    assert(
+      document.querySelectorAll(".chip:not([hidden])").length === 3 &&
+        el(".more-attachments").textContent.includes("2"),
+      "A large attachment set leaves room for the draft and shows its overflow count",
+    );
+    await click(".more-attachments");
+    assert(
+      document.querySelectorAll(".chip:not([hidden])").length === 5 &&
+        el("#prompt").value === "Review the attached workspace preview.",
+      "Expanding the attachments preserves the message",
+    );
+    for (let i = 0; i < 4; i++) await action("remove-clip");
     await action("remove-clip");
     text(el("#prompt"), "");
     const metrics = await call("usage", { chat });
@@ -892,6 +1428,18 @@
       metrics.total.input === 2400 && metrics.total.output === 160,
       "Composer telemetry comes from reported CLI turns",
     );
+    await action("usage-page");
+    await until(
+      () => el(".usage-table tbody")?.textContent.includes("Codex"),
+      "Show real provider usage in settings",
+    );
+    assert(
+      el(".usage-totals dd") &&
+        el(".usage-table tbody").textContent.includes("2,400"),
+      "Usage groups real totals and separates provider input and output",
+    );
+    await call("qa_capture", { name: "settings-usage" });
+    await click('[data-x="back"]');
     await action("gitmenu");
     await action("github-items");
     await until(
@@ -1074,6 +1622,26 @@
         el(".composer-box").getBoundingClientRect().right,
       "Send stays visible with a long model name at 160% zoom",
     );
+    await click('#nav [data-action="create"]');
+    await until(
+      () => el(".base-trigger") && !el(".base-trigger").disabled,
+      "Open creation at high zoom",
+    );
+    assert(
+      pressEnter(el('[name="draft"]')) && el("#dialog").open,
+      "Plain Enter remains a newline when the user prefers Command+Enter",
+    );
+    await click(".base-trigger");
+    const footer = el("#dialog footer").getBoundingClientRect();
+    assert(
+      !el("#base-picker").hidden &&
+        el("#base-picker").getBoundingClientRect().bottom <= innerHeight &&
+        footer.bottom <= innerHeight &&
+        footer.right <= innerWidth &&
+        el("#dialog").scrollWidth === el("#dialog").clientWidth,
+      "The creation footer stays on screen with the branch search open at 160% zoom",
+    );
+    await action("dismiss");
     await click('[data-action="switch-chat"][data-id="' + chat + '"]');
     await call("setting", { key: "model_codex", value: "" });
     await call("qa_zoom_key", { key: "0" });

@@ -21,6 +21,7 @@ function note(text) {
 }
 
 export function openProjectPicker({
+  location = "local",
   repos,
   repoPrefs,
   defaultHost,
@@ -510,5 +511,6 @@ export function openProjectPicker({
     }
   };
   d.showModal();
-  localRepos();
+  source.value = location;
+  source.onchange();
 }

@@ -19,8 +19,8 @@ const number = (v) =>
         notation: "compact",
         maximumFractionDigits: 1,
       }).format(v);
-export function modelFor(s) {
-  return s.settings["model_" + s.chat?.provider] ?? s.settings.model ?? "";
+export function modelFor(s, provider = s.chat?.provider) {
+  return s.settings["model_" + provider] ?? s.settings.model ?? "";
 }
 export function parts(chat) {
   return files(chat);
@@ -84,62 +84,51 @@ export async function queryUsage(chat) {
   const data = await call("usage", { chat });
   totals.set(chat, data);
   const slot = $("#chat-status");
-  if (slot?.dataset.chat === chat)
-    slot.innerHTML = strip(chat, slot.dataset.provider);
+  if (slot?.dataset.chat === chat) slot.innerHTML = strip(chat);
 }
-function strip(chat, provider) {
-  const data = totals.get(chat),
-    u = data?.total || {},
+function strip(chat) {
+  const data = totals.get(chat);
+  const u = data?.total || {},
     last = data?.last || {};
-  const meter =
-    last.context_used != null && last.context_max > 0
-      ? number(last.context_used) +
-        " / " +
-        number(last.context_max) +
-        " · " +
-        Math.round((100 * last.context_used) / last.context_max) +
-        "%"
-      : "—";
-  const group = (title, detail, hint, action, g = "") =>
-    `<button data-action="${action}" title="${esc(hint)}"><small>${title}</small><b>${g}${esc(detail)}</b></button>`;
-  return (
-    group(
+  const fields = [];
+  if (last.context_used != null && last.context_max > 0)
+    fields.push([
       L("Context", "上下文"),
-      meter,
-      last.context_max
-        ? `${last.context_used} / ${last.context_max}`
-        : L(
-            "Context window not reported by this CLI",
-            "此 CLI 未回報上下文視窗",
-          ),
-      "usage-page",
-      '<i class="dot-meter"></i>',
-    ) +
-    group(
+      Math.round((100 * last.context_used) / last.context_max) + "%",
+      number(last.context_used) + " / " + number(last.context_max),
+    ]);
+  if (u.input != null || u.output != null || u.cost != null) {
+    const usage = [];
+    if (u.input != null || u.output != null)
+      usage.push(
+        L("Tokens", "Token") + " " + number((u.input || 0) + (u.output || 0)),
+      );
+    if (u.cost != null) usage.push("US$" + Number(u.cost).toFixed(2));
+    fields.push([
       t("Usage"),
-      u.input == null && u.output == null
-        ? "—"
-        : number((u.input || 0) + (u.output || 0)) +
-            (u.cost != null ? " · $" + Number(u.cost).toFixed(2) : ""),
-      L("Recorded tokens in this chat", "此聊天的 token 紀錄"),
-      "usage-page",
-    ) +
-    group(
+      usage.join(" · "),
+      L("Reported usage for this chat", "此聊天已回報的用量"),
+    ]);
+  }
+  if (last.limit_used != null)
+    fields.push([
       L("Limits", "額度"),
-      last.limit_used == null ? "—" : Math.round(last.limit_used) + "%",
-      L(
-        "Account quota is managed by the CLI provider",
-        "帳號額度由 CLI 供應商管理",
-      ),
-      "usage-page",
-    ) +
-    group(
+      Math.round(last.limit_used) + "%",
+      L("Reported account quota used", "已回報的帳號額度使用率"),
+    ]);
+  if (last.auth)
+    fields.push([
       L("Auth", "認證"),
-      last.auth || provider + " CLI",
-      L("Uses the CLI’s configured authentication", "沿用 CLI 的認證設定"),
+      last.auth,
+      L("Authentication reported by the CLI", "CLI 回報的認證方式"),
       "agent-options",
+    ]);
+  return fields
+    .map(
+      ([label, value, hint, action]) =>
+        `<button data-action="${action || "usage-page"}" title="${esc(hint)}"><small>${label}</small><b>${esc(value)}</b></button>`,
     )
-  );
+    .join("");
 }
 function thumbnail(file) {
   if (!file.type.startsWith("image/")) return Promise.resolve("");
@@ -181,6 +170,8 @@ export async function addFile(s, file, refresh) {
       ),
     );
   influx.set(chat, (influx.get(chat) || 0) + 1);
+  const sendButton = $("#composer .send");
+  if (sendButton) sendButton.disabled = true;
   try {
     const [data, thumb] = await Promise.all([
       new Promise((resolve, reject) => {
@@ -208,6 +199,17 @@ export async function addFile(s, file, refresh) {
     }
   }
 }
+const visibleClips = 3;
+function attachmentList(chat, clips, expanded) {
+  if (!clips.length) return "";
+  const chips = clips
+    .map(
+      (c) =>
+        `<span class="chip" role="listitem">${c.thumb ? `<img alt="" src="${esc(c.thumb)}">` : icon("File", 14)}<span class="chip-name" title="${esc(c.name)}">${esc(c.name)}</span>${button("remove-clip", "X", L("Remove ", "移除附件 ") + c.name, `data-path="${esc(c.path)}"`)}</span>`,
+    )
+    .join("");
+  return `<div class="attachments" data-chat="${esc(chat)}"><div class="chips" id="draft-attachments" role="list" aria-label="${L("Attachments", "附件")}">${chips}</div>${clips.length > visibleClips ? `<button type="button" class="more-attachments" aria-controls="draft-attachments" aria-expanded="${expanded}"></button>` : ""}</div>`;
+}
 export function drawComposer(s, act, refresh, provider) {
   const el = $("#composer"),
     chat = s.chat?.id;
@@ -226,18 +228,52 @@ export function drawComposer(s, act, refresh, provider) {
     clips = files(chat),
     queued = queueCount(chat),
     model = esc(modelFor(s) || provider);
-  el.innerHTML = `${s.settings.usage_strip !== "off" ? `<div class="status-strip" id="chat-status" data-chat="${chat}" data-provider="${esc(provider)}">${strip(chat, provider)}</div>` : ""}<div class="composer-box"><textarea id="prompt" aria-label="${t("Message")}" placeholder="${L("Message " + provider + "…", "傳訊息給 " + provider + "⋯")}"></textarea>
- <div class="chips">${clips.map((c) => `<span class="chip">${c.thumb ? `<img alt="" src="${esc(c.thumb)}">` : icon("File", 13)}<span class="chip-name" title="${esc(c.name)}">${esc(c.name)}</span>${button("remove-clip", "X", L("Remove attachment", "移除附件"), `data-path="${esc(c.path)}"`)}</span>`).join("")}</div>
+  const attachments = el.querySelector(".attachments");
+  const expanded =
+    attachments?.dataset.chat === chat &&
+    attachments
+      .querySelector(".more-attachments")
+      ?.getAttribute("aria-expanded") === "true";
+  const sendLabel = running
+    ? s.settings.followup === "interrupt"
+      ? L("Interrupt & send", "中斷並傳送")
+      : L("Queue", "排入佇列")
+    : t("Send");
+  const sendKey = s.settings.send_key === "command" ? "⌘ ↵" : "↵";
+  el.innerHTML = `${s.settings.usage_strip !== "off" ? `<div class="status-strip" id="chat-status" data-chat="${chat}">${strip(chat)}</div>` : ""}<div class="composer-box"><textarea id="prompt" aria-label="${t("Message")}" placeholder="${L("Message " + provider + "…", "傳訊息給 " + provider + "⋯")}"></textarea>
+ ${attachmentList(chat, clips, expanded)}
  ${queued ? `<div class="queue-status">${L(queued + " queued", queued + " 則待送訊息")} ${!running ? '<button data-action="resume-queue">' + L("Resume", "繼續傳送") + "</button>" : ""} · <button data-action="clear-queue">${t("Cancel")}</button></div>` : ""}
- <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" title="${model}">${icon("Bot", 15)}<span class="model-name">${model}</span>${icon("ChevronDown", 12)}</button><button class="text-button" data-action="plan">${icon("BookOpen", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span>${running ? button("stop", "Square", t("Stop")) : ""}${button("attach-menu", "Plus", t("Add attachment"))}<button class="send" data-action="send" aria-label="${t("Send message")}" title="${running ? L("Send follow-up", "傳送後續訊息") : t("Send")}">${icon(running ? "ListEnd" : "ArrowUp", 18)}</button></div></div>`;
+ <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" title="${model}">${icon("Bot", 15)}<span class="model-name">${model}</span>${icon("ChevronDown", 12)}</button><button class="text-button" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span>${running ? button("stop", "Square", t("Stop")) : ""}${button("attach-menu", "Paperclip", t("Add attachment"))}<button class="send" data-action="send" aria-label="${running ? sendLabel : t("Send message")}" title="${sendLabel} (${sendKey})"><span>${sendLabel}</span>${icon(running ? "ListEnd" : "CornerDownLeft", 15)}</button></div></div>`;
   const p = $("#prompt");
+  const more = el.querySelector(".more-attachments");
+  if (more) {
+    const extra = clips.length - visibleClips;
+    function showAll(open) {
+      el.querySelectorAll(".chip").forEach((c, i) => {
+        c.hidden = i >= visibleClips && !open;
+      });
+      more.setAttribute("aria-expanded", open);
+      more.textContent = open
+        ? L("Show less", "收合附件")
+        : L("Show " + extra + " more", "另有 " + extra + " 個附件");
+    }
+    showAll(expanded);
+    more.onclick = () => showAll(more.getAttribute("aria-expanded") !== "true");
+  }
   p.value = localStorage.getItem("draft." + chat) || "";
+  if (p.value.trim() === s.namingPrompts.get(chat)) p.value = "";
   const box = el.querySelector(".composer-box");
   const grow = () => {
     p.style.height = "auto";
     p.style.height = Math.min(190, Math.max(76, p.scrollHeight)) + "px";
   };
+  const sendButton = box.querySelector(".send");
+  const ready = () => {
+    sendButton.disabled = busyFiles(chat) || (!p.value.trim() && !clips.length);
+  };
+  ready();
   p.oninput = () => {
+    ready();
     localStorage.setItem("draft." + chat, p.value);
     grow();
   };

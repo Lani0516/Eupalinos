@@ -18,7 +18,12 @@ import {
 import { L, t, language } from "./locale.js";
 import { animatePaneIn, setMotion } from "./motion.js";
 import { identity, refreshIdentity, observeIdentity } from "./identity.js";
-import { drawSidebar, toggleGroup, showProject } from "./navigation.js";
+import {
+  drawSidebar,
+  toggleGroup,
+  showProject,
+  syncHint,
+} from "./navigation.js";
 import {
   drawComposer,
   modelFor,
@@ -48,6 +53,8 @@ const state = {
   root: null,
   chat: null,
   active: [],
+  namingPrompts: new Map(),
+  syncSignals: {},
   terms: [],
   whichTerm: {},
   panel: "changes",
@@ -159,7 +166,7 @@ async function navigate(space, root, chat, rememberHistory = true) {
   }
   await call("setting", { key: "location", value: JSON.stringify(remember()) });
   await call("watch", {
-    root: S.root?.kind === "local" ? S.root.id : null,
+    root: S.root?.kind === "local" && !S.space?.archived ? S.root.id : null,
   }).catch(toast);
   await render();
   if (S.root?.kind === "ssh" && !S.space.archived) {
@@ -186,6 +193,45 @@ async function restore(loc) {
     await render();
   }
 }
+const pendingSignals = new Set();
+let signalTimer = null,
+  signalBusy = false;
+function queueSignals(ids) {
+  for (const id of ids) if (id) pendingSignals.add(id);
+  if (signalTimer || signalBusy || !pendingSignals.size) return;
+  signalTimer = setTimeout(async () => {
+    signalTimer = null;
+    signalBusy = true;
+    const spaces = [...pendingSignals];
+    pendingSignals.clear();
+    try {
+      const updates = await call("workspace_signals", { spaces });
+      Object.assign(S.syncSignals, updates);
+      for (const b of $$('#workspaces [data-action="workspace-close"]')) {
+        if (!(b.dataset.id in updates)) continue;
+        const local = updates[b.dataset.id] === true;
+        b.dataset.local = String(local);
+        b.title = syncHint(local);
+        b.setAttribute(
+          "aria-label",
+          (S.spaces.find((w) => w.id === b.dataset.id)?.name || "") +
+            " · " +
+            b.title,
+        );
+      }
+    } catch {
+      /* A future focus or filesystem event retries a transient read. */
+    } finally {
+      signalBusy = false;
+      queueSignals([]);
+    }
+  }, 160);
+}
+function visibleSignals() {
+  return $$('#workspaces [data-action="workspace-close"]').map(
+    (b) => b.dataset.id,
+  );
+}
 function sidebar() {
   drawSidebar(S, historyStack.length, forwardStack.length, async (value) => {
     try {
@@ -195,20 +241,28 @@ function sidebar() {
       toast(e);
     }
   });
+  queueSignals(visibleSignals().filter((id) => !(id in S.syncSignals)));
 }
 observeIdentity(() => sidebar());
 function homePage() {
   const items = S.spaces.filter((w) => Boolean(w.archived) === S.archive);
+  const source = (location, glyph, title, detail) =>
+    `<button data-action="add-project" data-location="${location}"><span class="source-icon">${icon(glyph, 20)}</span><span><strong>${title}</strong><small>${detail}</small></span>${icon("ChevronRight", 15)}</button>`;
   const list = items
     .map((w) => {
-      const repo = S.repos.find(
-        (p) => p.id === S.roots.find((r) => r.space === w.id)?.repo,
-      );
-      return `<button class="home-row" data-action="space" data-id="${esc(w.id)}">${icon("GitBranch")}<span>${esc(w.name)}<small>${esc(repo?.name || "")}</small></span><span class="spacer"></span><small>${timeAgo(w.created)}</small>${icon("ChevronRight", 14)}</button>`;
+      const root = S.roots.find((r) => r.space === w.id);
+      const repo = S.repos.find((p) => p.id === root?.repo);
+      const remote = root?.kind === "ssh";
+      const detail = (
+        remote ? [root.host, root.path] : [repo?.name, root?.branch]
+      )
+        .filter(Boolean)
+        .join(" · ");
+      return `<button class="home-row" data-action="space" data-id="${esc(w.id)}">${icon(remote ? "SquareTerminal" : "GitBranch")}<span class="home-item"><strong>${esc(w.name)}</strong><small title="${esc(detail)}">${esc(detail)}</small></span><span class="spacer"></span><small>${timeAgo(w.created)}</small>${icon("ChevronRight", 14)}</button>`;
     })
     .join("");
   $("#view").innerHTML =
-    `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to NAC")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${L("Choose a local repository or a folder on an SSH host.", "選擇本機儲存庫或 SSH 主機上的資料夾。")}</p><div class="home-actions"><button class="primary" data-action="add-project">${icon("Plus")}${t("Add project")}</button></div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${r.id}"`)).join("")}${row("add-project", "Plus", "Add project")}` : ""}</div>`;
+    `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to NAC")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${L("Choose a project to open a workspace.", "選擇專案，開啟工作區。")}</p><div class="home-sources">${source("local", "FolderOpen", L("Open a local repository", "開啟本機儲存庫"), L("Create a branch and work with an agent on this Mac.", "在這台 Mac 建立分支，開始與代理協作。"))}${source("remote", "SquareTerminal", t("Connect via SSH"), L("Browse remote files and open a terminal on the host.", "瀏覽遠端檔案，並在主機上開啟終端機。"))}</div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${esc(r.id)}"`)).join("")}${row("add-project", "Plus", "Add project")}` : ""}</div>`;
 }
 function setPaneHidden(side, hidden) {
   $("#layout").classList.toggle(`hide-${side}`, hidden);
@@ -262,7 +316,11 @@ async function chatView(token) {
 async function displayChat(token, scroll = true) {
   const view = $("#view");
   if (!S.history.length) {
-    view.innerHTML = `<div class="chat-empty">${logo()}<h1>${esc(S.space.name)}</h1><p class="chat-scope">${icon("GitBranch", 13)}${esc(S.root.branch)}<span>·</span>${esc(nameOf(S.chat.provider))}</p></div>`;
+    if (S.namingPrompts.has(S.chat.id)) {
+      view.innerHTML = `<article class="thread"><div class="message user">${esc(S.namingPrompts.get(S.chat.id))}</div><div class="message system naming-status" role="status">${L("Naming workspace…", "正在為工作區命名⋯")}</div></article>`;
+      return;
+    }
+    view.innerHTML = `<div class="chat-empty">${logo()}<h1>${esc(S.space.name)}</h1><p class="chat-scope">${icon("GitBranch", 13)}${esc(S.root.branch)}<span>·</span>${esc(nameOf(S.chat.provider))}</p>${S.space.archived ? "" : `<div class="chat-starters"><button type="button" data-action="draft-intro">${icon("BookOpen", 15)}${L("Explain this project", "認識這個專案")}</button><button type="button" data-action="attach">${icon("File", 15)}${t("Reference a file")}</button></div>`}</div>`;
     return;
   }
   const { markdown } = await import("./markdown.js");
@@ -295,6 +353,7 @@ async function refreshGit() {
   const n = ++loadToken,
     root = S.root?.id;
   if (!root) return;
+  if (S.space?.archived) return inspector(S);
   if (S.root.kind === "ssh") {
     return remoteInspector(S);
   }
@@ -356,6 +415,12 @@ let dockToken = 0;
 async function dock() {
   const generation = ++dockToken,
     root = S.root?.id;
+  if (S.space?.archived) {
+    termModule?.detach();
+    $("#dockhead").innerHTML = "";
+    $("#dockbody").innerHTML = "";
+    return;
+  }
   const terms = S.terms.filter((x) => x.root === root),
     current = terms.find((x) => x.id === S.whichTerm[root]);
   $("#dockhead").innerHTML =
@@ -466,11 +531,12 @@ function inputPrompt(text) {
     .then(() => $("#prompt")?.focus())
     .catch(toast);
 }
-async function addProject() {
+async function addProject(location = "local") {
   const { openProjectPicker } = await import("./project-picker.js");
   if ($("#project-picker").open) return;
   $("#dialog").close();
   openProjectPicker({
+    location,
     repos: S.repos,
     repoPrefs: S.repoPrefs,
     defaultHost: S.settings.ssh,
@@ -488,81 +554,90 @@ async function addProject() {
     },
   });
 }
-function randomName() {
-  return (
-    [
-      "oslo",
-      "kyoto",
-      "lima",
-      "bergen",
-      "seoul",
-      "tallinn",
-      "dakar",
-      "sendai",
-      "verona",
-      "taipei",
-    ][Math.floor(Math.random() * 10)] +
-    "-" +
-    Math.random().toString(36).slice(2, 5)
-  );
-}
 async function workspaceForm(repoId, attach = false) {
   if (!S.repos.length && !attach) return addProject();
+  const space = S.space?.id;
   const repos = S.repos.filter(
     (r) =>
       !attach ||
-      !S.roots.some((root) => root.repo === r.id && root.space === S.space?.id),
+      !S.roots.some((root) => root.repo === r.id && root.space === space),
   );
-  if (!repos.length) {
-    throw Error("Add another repository from Settings first.");
-  }
-  const repo = repos.find((r) => r.id === repoId) || repos[0];
-  const refs = await call("branches", { repo: repo.id });
-  const name = randomName();
-  const prefix = repoPref(
-    repo.id,
-    "prefix",
-    S.settings.branch_prefix ?? "work/",
-  );
-  const wanted =
-    repoPref(repo.id, "base", S.settings.default_base) || refs.base;
-  const d = modal(
-    attach ? "Add repository to workspace" : "New workspace",
-    `<label>${t("Repository")}<select name="repo">${choices(Object.fromEntries(repos.map((r) => [r.id, r.name])), repo.id)}</select></label>
-    ${!attach ? field("Workspace name", "name", name, "required maxlength=100") : ""}${field("Branch", "branch", prefix + (attach ? S.root.branch.split("/").pop() : name), "required")}
-    <label>${t("Start from")}<select name="base">${choices(Object.fromEntries([...new Set([wanted, ...refs.branches])].map((b) => [b, b])), wanted)}</select></label>
-    <label>${t("Agent")}<select name="provider">${choices(providers, S.settings.provider || "codex")}</select></label><p class="hint">${L("Creates a separate Git worktree on this Mac.", "在這台 Mac 建立獨立的 Git worktree。")}</p>`,
-    async (f) => {
-      const res = await call("root_add", {
-        ...f,
-        ...(attach ? { space: S.space.id } : {}),
-      });
-      showProject(f.repo);
+  if (!repos.length)
+    throw Error(t("Add another repository from Settings first."));
+  const { openWorkspaceForm } = await import("./workspace-form.js");
+  openWorkspaceForm({
+    repos,
+    repoId: repos.some((r) => r.id === repoId) ? repoId : repos[0].id,
+    attachBranch: attach
+      ? (S.root.branch || S.root.base).split("/").pop()
+      : undefined,
+    defaultAgent: S.settings.provider || "codex",
+    agentModels: Object.fromEntries(
+      Object.keys(providers).map((id) => [id, modelFor(S, id)]),
+    ),
+    commandEnter: S.settings.send_key === "command",
+    prefixFor: (id, projectPrefix) =>
+      repoPref(
+        id,
+        "prefix",
+        projectPrefix || S.settings.branch_prefix || "feat/",
+      ),
+    baseFor: (id, projectBase) =>
+      repoPref(id, "base", projectBase || S.settings.default_base),
+    create: (values) =>
+      call("root_add", { ...values, ...(attach ? { space } : {}) }),
+    async enter(result, repo, draft, provider) {
+      const prompt = draft?.trim(),
+        key = "draft." + result.chat;
+      if (prompt) setLocal(key, draft);
+      const launch = (async () => {
+        if (
+          !result.naming &&
+          S.repos.find((r) => r.id === repo)?.setup?.trim()
+        ) {
+          const term = await call("term_new", {
+            root: result.root,
+            kind: "setup",
+          });
+          S.whichTerm[result.root] = term.id;
+        }
+        if (prompt) {
+          await startTurn(
+            {
+              chat: result.chat,
+              prompt,
+              model: modelFor(S, provider),
+              effort: S.settings.effort || "",
+              plan: S.plan,
+            },
+            result.naming,
+          );
+          if (getLocal(key) === draft) localStorage.removeItem(key);
+        }
+      })().then(
+        () => null,
+        (e) => e,
+      );
+      showProject(repo);
       await load();
-      await navigate(res.space, res.root, res.chat);
-      const rep = S.repos.find((r) => r.id === f.repo);
-      if (rep?.setup?.trim()) await newTerminal("setup");
+      await navigate(result.space, result.root, result.chat);
+      const startError = await launch;
+      await load();
+      if (S.chat?.id === result.chat) {
+        await render();
+        $("#prompt")?.focus();
+      }
+      if (startError)
+        toast(
+          prompt
+            ? L(
+                "Workspace created. Your message is saved as a draft. ",
+                "工作區已建立，訊息已保留在草稿。",
+              ) + String(startError)
+            : startError,
+        );
     },
-    attach ? "Add repository" : "Create workspace",
-  );
-  d.querySelector('[name="repo"]').onchange = (e) =>
-    workspaceForm(e.target.value, attach).catch(toast);
-  const n = d.querySelector('[name="name"]'),
-    b = d.querySelector('[name="branch"]');
-  let manual = false;
-  b.oninput = () => {
-    manual = true;
-  };
-  if (n)
-    n.oninput = () => {
-      if (!manual)
-        b.value =
-          prefix +
-          n.value
-            .toLowerCase()
-            .trim()
-            .replace(/[^a-z0-9_./-]+/g, "-");
-    };
+  });
 }
 function newChatForm() {
   if (!S.root) throw Error("Open a workspace first");
@@ -740,12 +815,19 @@ function searchForm() {
   fill();
 }
 const starting = new Map();
-async function startTurn(job) {
+async function startTurn(
+  job,
+  naming = S.roots.find(
+    (r) => r.id === S.chats.find((c) => c.id === job.chat)?.root,
+  )?.naming,
+) {
+  if (naming) S.namingPrompts.set(job.chat, job.prompt);
   const request = call("send", job);
   starting.set(job.chat, request);
   try {
     return await request;
   } finally {
+    if (naming) S.namingPrompts.delete(job.chat);
     if (starting.get(job.chat) === request) starting.delete(job.chat);
   }
 }
@@ -819,6 +901,8 @@ async function send(forceQueue = false) {
 }
 const draining = new Set();
 async function drainQueue(chat) {
+  const root = S.chats.find((c) => c.id === chat)?.root;
+  if (archiving.has(S.roots.find((r) => r.id === root)?.space)) return;
   if (draining.has(chat) || starting.has(chat)) return;
   draining.add(chat);
   try {
@@ -843,17 +927,22 @@ async function drainQueue(chat) {
   }
 }
 const archiving = new Set();
-async function archiveSpace(space) {
+const completedArchiveHooks = new Map();
+async function archiveSpace(space, confirmation) {
   if (archiving.has(space.id)) return;
   archiving.add(space.id);
   try {
-    if (!space.archived) {
-      for (const root of S.roots.filter(
+    if (
+      !space.archived &&
+      (!confirmation || completedArchiveHooks.get(space.id) !== confirmation)
+    ) {
+      const hooks = S.roots.filter(
         (r) =>
           r.space === space.id &&
           r.repo &&
           repoPref(r.repo, "archive_script", "").trim(),
-      )) {
+      );
+      for (const root of hooks) {
         const term = await call("term_new", { root: root.id, kind: "archive" });
         S.terms.push(term);
         S.whichTerm[root.id] = term.id;
@@ -873,12 +962,20 @@ async function archiveSpace(space) {
           await new Promise((r) => setTimeout(r, 250));
         }
       }
+      if (hooks.length && confirmation) {
+        const latest = await call("workspace_close_preview", {
+          space: space.id,
+        });
+        completedArchiveHooks.set(space.id, latest.token);
+      }
     }
     await call("space_edit", {
       space: space.id,
       field: "archived",
       value: !space.archived,
+      ...(confirmation ? { confirmation } : {}),
     });
+    completedArchiveHooks.delete(space.id);
     await load();
     if (S.space?.id === space.id) await home();
     else {
@@ -998,9 +1095,11 @@ async function act(a, el) {
     case "dismiss":
       return d.close();
     case "create":
-      return el?.dataset.repo ? workspaceForm(el.dataset.repo) : addProject();
+      return el?.dataset.repo || S.root?.repo || (!S.root && S.repos.length)
+        ? workspaceForm(el?.dataset.repo || S.root?.repo)
+        : addProject();
     case "add-project":
-      return addProject();
+      return addProject(el?.dataset.location);
     case "attach-repo":
       return workspaceForm(null, true);
     case "space":
@@ -1055,9 +1154,22 @@ async function act(a, el) {
           tabs();
         },
       );
-    case "archive-toggle":
+    case "workspace-close":
+    case "archive-toggle": {
       d.close();
-      return archiveSpace(S.space);
+      const space =
+        a === "workspace-close" ? S.spaces.find((w) => w.id === id) : S.space;
+      if (!space) return;
+      if (
+        space.archived ||
+        !S.roots.some((r) => r.space === space.id && r.kind === "local")
+      )
+        return archiveSpace(space);
+      const { openCloseWorkspace } = await import("./workspace-close.js");
+      return openCloseWorkspace(space, S.roots, archiveSpace, (id) =>
+        queueSignals([id]),
+      );
+    }
     case "pin": {
       const f = "pinned";
       await call("space_edit", {
@@ -1182,6 +1294,7 @@ async function act(a, el) {
     case "plan":
       S.plan = !S.plan;
       composer();
+      $('#composer [data-action="plan"]')?.focus();
       return;
     case "attach-menu":
       return modal(
@@ -1208,6 +1321,7 @@ async function act(a, el) {
     case "remove-clip":
       removePart(S.chat.id, path);
       composer();
+      $("#prompt")?.focus();
       return;
     case "resume-queue":
       resumeQueue(S.chat.id);
@@ -1269,24 +1383,37 @@ async function act(a, el) {
         kind: el.dataset.kind,
         number: Number(el.dataset.number),
       });
+    case "draft-intro":
+      return inputPrompt(
+        L(
+          "Explain how this project is organized and where to start reading the code.",
+          "說明這個專案的架構，以及適合從哪裡開始讀程式碼。",
+        ),
+      );
     case "attach":
       return filesPrompt();
     case "pick-path":
       return inputPrompt("@" + path);
-    case "agent-options":
+    case "agent-options": {
+      const provider = S.chat.provider;
+      const effort =
+        provider === "codex"
+          ? `<label>${L("Reasoning effort", "推理強度")}<select name="effort">${choices({ "": t("CLI default"), low: L("Low", "低"), medium: L("Medium", "中"), high: L("High", "高"), xhigh: L("Extra high", "極高") }, S.settings.effort || "")}</select></label>`
+          : "";
       return modal(
         "Agent options",
-        `<p class="hint">${esc(nameOf(S.chat.provider))} · ${esc(S.root.branch)}</p>${field("Model override", "model", modelFor(S), 'placeholder="CLI default"')}<label>${L("Codex reasoning effort", "Codex 推理強度")}<select name="effort">${choices({ "": "CLI default", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high" }, S.settings.effort || "")}</select></label>${row("agent-terminal", "SquareTerminal", "Open interactive agent CLI")}`,
+        `<p class="hint">${esc(L("These defaults apply to all " + nameOf(provider) + " chats on this Mac.", "這些預設值會套用到這台 Mac 上所有 " + nameOf(provider) + " 聊天。"))}</p>${field("Model override", "model", modelFor(S), `placeholder="${t("CLI default")}"`)}${effort}${row("agent-terminal", "SquareTerminal", "Open interactive agent CLI")}`,
         async (f) => {
           for (const [key, value] of Object.entries(f))
             await call("setting", {
-              key: key === "model" ? "model_" + S.chat.provider : key,
+              key: key === "model" ? "model_" + provider : key,
               value,
             });
           await load();
           composer();
         },
       );
+    }
     case "term-menu":
       if (!S.root) return;
       if (S.root.kind === "ssh") return newTerminal("remote");
@@ -1501,7 +1628,10 @@ document.addEventListener("change", (e) => {
   }
 });
 $("#dialog").addEventListener("click", (e) => {
-  if (e.target === e.currentTarget) {
+  if (
+    e.target === e.currentTarget &&
+    !e.currentTarget.querySelector("form")?.inert
+  ) {
     const r = e.currentTarget.getBoundingClientRect();
     if (
       e.clientX < r.left ||
@@ -1558,6 +1688,7 @@ async function boot() {
   );
   await Promise.all([
     listen("workspace-files-changed", ({ payload }) => {
+      queueSignals([S.roots.find((r) => r.id === payload)?.space]);
       if (
         S.root?.id !== payload ||
         document.hidden ||
@@ -1571,6 +1702,12 @@ async function boot() {
       }, 350);
     }),
     listen("term-ready", ({ payload }) => termModule?.paint(payload)),
+    listen("workspace-named", async ({ payload }) => {
+      queueSignals([S.roots.find((r) => r.id === payload.root)?.space]);
+      if (payload.setup?.id) S.whichTerm[payload.root] = payload.setup.id;
+      await load();
+      await render();
+    }),
     listen("chat-changed", () => {
       if (rerenderTimer) return;
       rerenderTimer = setTimeout(async () => {
@@ -1629,14 +1766,19 @@ async function boot() {
   await new Promise((r) =>
     requestAnimationFrame(() => requestAnimationFrame(r)),
   );
-  await call("ready");
+  const ready = await call("ready");
+  if (ready?.recoveryIssue) toast(ready.recoveryIssue);
 }
 boot().catch((e) => {
   call("startup_error", { message: String(e) }).catch(() => {});
   document.querySelector("#view").textContent = "Could not open NAC: " + e;
   toast(e);
 });
+setInterval(() => {
+  if (!document.hidden && document.hasFocus()) queueSignals(visibleSignals());
+}, 30000);
 window.addEventListener("focus", () => {
+  queueSignals(visibleSignals());
   if (experience?.open()) refreshIdentity(true).catch(toast);
   if (S.root && !$("#dialog").open && S.panel !== "files")
     refreshGit().catch(toast);
@@ -1671,32 +1813,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "h" && e.shiftKey) a = "home";
   else if (k === "e" && S.screen === "file" && S.file?.kind === "file")
     a = "edit-file";
-  else if (k === "/") {
-    e.preventDefault();
-    modal(
-      "Keyboard shortcuts",
-      Object.entries({
-        "New workspace": "⌘N",
-        "New chat": "⌘T",
-        Search: "⌘K",
-        Settings: "⌘,",
-        "Run action": "⌘R",
-        "Toggle sidebar": "⌘B",
-        "Toggle inspector": "⌥⌘B",
-        "Go back / forward": "⌘[ / ⌘]",
-        Home: "⇧⌘H",
-        "Edit open file": "⌘E",
-        "Send message": "Return",
-        "New line": "Shift Return",
-      })
-        .map(
-          ([label, key]) =>
-            `<div class="shortcut"><span>${label}</span><kbd>${key}</kbd></div>`,
-        )
-        .join(""),
-    );
-    return;
-  }
+  else if (k === "/") a = "help";
   if (a) {
     e.preventDefault();
     act(a).catch(toast);

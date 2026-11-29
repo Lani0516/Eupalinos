@@ -3,11 +3,22 @@
 set -eu
 prompt=$(cat)
 case "$prompt" in
+  "NAC workspace naming"*)
+    test -z "$(git branch --show-current)"
+    case "$prompt" in *'"branch_prefixes":["topic/","fix/"]'*) ;; *) exit 3;; esac
+    echo '{"type":"thread.started","thread_id":"33333333-3333-4333-8333-333333333333"}'
+    sleep 1
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\"title\":\"工作區鍵盤導覽\",\"branch\":\"topic/keyboard-navigation\"}"}}'
+    exit 0
+    ;;
   "Capture the workspace test page"|"Hold the workspace test program"|"Check the occupied Run action"|"Inspect workspace tools in Plan")
     exec python3 "$NAC_DATA_DIR/fixture-workspace-tools.py" "$prompt" "$@"
     ;;
 esac
 if [ "$prompt" = "Brief fixture turn" ]; then
+    if [ "$(git branch --show-current)" = "topic/keyboard-navigation-2" ]; then
+        case "$*" in *"resume --json 33333333-3333-4333-8333-333333333333 -"*) ;; *) exit 4;; esac
+    fi
     sleep 1
     printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Brief turn finished."}}'
     exit 0
@@ -24,6 +35,7 @@ fi
 case "$*" in
   *"resume --json 11111111-1111-4111-8111-111111111111 -"*)
     printf '%s\n' 'export const activeWorkspace = "navigation";' > src/navigation.ts
+    if [ "$prompt" = "Apply the change and summarize it." ]; then printf 'Local working note\n' > scratch-local.txt; fi
     printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","command":"git diff -- src/navigation.ts"}}'
     printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Updated `src/navigation.ts` to retain the selected workspace.\n\n- The sidebar now reopens the active workspace.\n- The change is available in the Changes panel."}}'
     ;;

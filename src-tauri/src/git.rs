@@ -1,7 +1,14 @@
+pub(crate) mod archive;
+mod branch_rules;
+pub(crate) mod close;
+mod naming;
+pub(crate) use naming::{finish_names, naming_request};
+
 use crate::db::{arg, err, id, root, rows, Result};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::{
+    collections::HashSet,
     fs,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
@@ -9,7 +16,7 @@ use std::{
 };
 
 const PREVIEW: u64 = 256 * 1024;
-fn git_cmd(dir: &Path) -> Command {
+pub(crate) fn git_cmd(dir: &Path) -> Command {
     let mut c = Command::new("/usr/bin/git");
     c.current_dir(dir)
         .args(["--no-pager", "--literal-pathspecs"])
@@ -23,7 +30,7 @@ fn output(mut c: Command) -> Result<String> {
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
-fn git(dir: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut c = git_cmd(dir);
     c.args(args);
     output(c)
@@ -111,6 +118,45 @@ fn default_base(dir: &Path) -> Result<String> {
     .map_err(|_| "This repository needs an initial commit".to_string())?;
     Ok(candidate.into())
 }
+fn validate_branch(dir: &Path, branch: &str) -> Result<()> {
+    if branch.starts_with(['-', '@']) || branch.len() > 250 || branch.contains('\0') {
+        return Err("Invalid branch name".into());
+    }
+    git(dir, &["check-ref-format", "--branch", branch]).map(|_| ())
+}
+
+fn available_branch(dir: &Path, requested: &str) -> Result<String> {
+    let refs = git(
+        dir,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?;
+    let occupied: HashSet<_> = refs
+        .lines()
+        .filter_map(|r| {
+            r.strip_prefix("refs/heads/").or_else(|| {
+                r.strip_prefix("refs/remotes/")?
+                    .split_once('/')
+                    .map(|(_, name)| name)
+            })
+        })
+        .collect();
+    let mut candidate = requested.to_owned();
+    let mut suffix = 2;
+    while occupied.contains(candidate.as_str()) || {
+        let child_prefix = format!("{candidate}/");
+        occupied.iter().any(|name| name.starts_with(&child_prefix))
+    } {
+        candidate = format!("{requested}-{suffix}");
+        suffix += 1;
+    }
+    Ok(candidate)
+}
+
 fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> {
     let repo = arg(v, "repo")?;
     let (dir, repo_name): (String, String) = db
@@ -134,17 +180,27 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
             &format!("{base}^{{commit}}"),
         ],
     )?;
-    let branch = arg(v, "branch")?;
-    if branch.starts_with('-') || branch.starts_with('@') {
-        return Err("Invalid branch name".into());
-    }
-    git(repo_dir, &["check-ref-format", "--branch", branch])?;
     let new_space = v["space"].as_str().is_none();
+    let agent_names = new_space && v["agentNaming"] == true;
+    let requested = v["branch"].as_str().unwrap_or("").trim();
+    let title = v["name"].as_str().unwrap_or("").trim();
+    let need_branch = agent_names && requested.is_empty();
+    let need_title = agent_names && title.is_empty();
+    if !need_branch {
+        validate_branch(repo_dir, requested)?;
+    }
     let space = v["space"].as_str().map(str::to_owned).unwrap_or_else(id);
     let key = id();
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
+    // Resolve automatic names inside the write transaction, including workspaces
+    // created since the composer fetched its preview. Git -b guards the actual ref.
+    let branch = if !need_branch && v["autoBranch"] == true {
+        available_branch(repo_dir, requested)?
+    } else {
+        requested.to_owned()
+    };
     if new_space {
         tx.execute(
             "INSERT INTO spaces(id,name) VALUES(?,?)",
@@ -153,13 +209,14 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
                 v["name"]
                     .as_str()
                     .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(branch)
+                    .unwrap_or(if need_title { "New workspace" } else { &branch })
             ],
         )
         .map_err(err)?;
     }
-    let folder = workspaces.join(&space);
-    let path = folder.join(format!("{}-{}", repo_name, &key[..6]));
+    // Stable IDs keep each checkout in place when titles and branches change.
+    let folder = workspaces.join(format!("{repo_name}-{repo}"));
+    let path = folder.join(&space);
     let target = path.to_str().ok_or("Invalid workspace path")?;
     tx.execute(
         "INSERT INTO roots VALUES(?,?,?,?,?,?)",
@@ -175,17 +232,31 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
     )
     .map_err(err)?;
     fs::create_dir_all(&folder).map_err(err)?;
-    git(
-        repo_dir,
-        &["worktree", "add", "-b", branch, target, base_oid.trim()],
-    )?;
+    if need_branch || need_title {
+        tx.execute(
+            "INSERT INTO workspace_naming(root,chat,need_title,need_branch) VALUES(?,?,?,?)",
+            params![key, chat, need_title, need_branch],
+        )
+        .map_err(err)?;
+    }
+    if need_branch {
+        git(
+            repo_dir,
+            &["worktree", "add", "--detach", target, base_oid.trim()],
+        )?;
+    } else {
+        git(
+            repo_dir,
+            &["worktree", "add", "-b", &branch, target, base_oid.trim()],
+        )?;
+    }
     if let Err(e) = tx.commit() {
         // A worktree already exists. Never force-remove user changes during recovery.
         return Err(format!(
             "Worktree created at {target} on {branch}; saving its metadata failed: {e}"
         ));
     }
-    Ok(json!({"space":space,"root":key,"chat":chat}))
+    Ok(json!({"space":space,"root":key,"chat":chat,"naming":need_branch || need_title}))
 }
 fn base(db: &Connection, key: &str, dir: &Path) -> Result<String> {
     let name: String = db
@@ -304,12 +375,35 @@ pub fn dispatch(db: &mut Connection, workspaces: &Path, op: &str, v: &Value) -> 
             path,
             &[
                 "for-each-ref",
-                "--format=%(refname:short)",
+                "--format=%(refname)%09%(refname:short)%09%(symref)",
                 "refs/heads",
                 "refs/remotes",
+                "refs/tags",
             ],
         )?;
-        return Ok(json!({"base":default_base(path)?,"branches":refs.lines().collect::<Vec<_>>()}));
+        let mut branches = Vec::new();
+        let mut entries = Vec::new();
+        for line in refs.lines() {
+            let Some((full, rest)) = line.split_once('\t') else {
+                continue;
+            };
+            let Some((short, symbolic)) = rest.split_once('\t') else {
+                continue;
+            };
+            let tag = full.starts_with("refs/tags/");
+            if !tag {
+                branches.push(short);
+            }
+            if !symbolic.is_empty() {
+                continue;
+            }
+            let label = full.splitn(3, '/').nth(2).unwrap_or(short);
+            let value = if tag || short != label { full } else { short };
+            entries.push(json!({"label":label,"value":value,"short":short,"tag":tag}));
+        }
+        return Ok(
+            json!({"base":default_base(path)?,"branches":branches,"refs":entries,"rules":branch_rules::read(path)}),
+        );
     }
     let key = arg(v, "root")?;
     let dir = root(db, key)?;
@@ -520,7 +614,7 @@ mod tests {
     use crate::db;
     use std::os::unix::fs::symlink;
 
-    fn repository(path: &Path) {
+    pub(super) fn repository(path: &Path) {
         fs::create_dir_all(path).unwrap();
         git(path, &["init", "-b", "main"]).unwrap();
         fs::write(path.join("hello.txt"), "before\n").unwrap();
@@ -544,6 +638,237 @@ mod tests {
         .unwrap();
     }
     #[test]
+    fn names_are_picked_once_in_the_checkout_and_manual_overrides_survive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("project");
+        repository(&repo);
+        let data = tmp.path().join("data");
+        db::init(&data).unwrap();
+        let mut db = db::open(&data).unwrap();
+        let spaces = tmp.path().join("workspaces");
+        let registered = dispatch(&mut db, &spaces, "repo_add", &json!({"path":repo})).unwrap();
+        let new = |db: &mut Connection, title: &str, branch: &str| {
+            dispatch(
+                db,
+                &spaces,
+                "root_add",
+                &json!({"repo":registered["id"],"agentNaming":true,"name":title,"branch":branch}),
+            )
+            .unwrap()
+        };
+        let w = new(&mut db, "My title", "");
+        let (key, chat) = (w["root"].as_str().unwrap(), w["chat"].as_str().unwrap());
+        let dir = root(&db, key).unwrap();
+        assert_eq!(git(&dir, &["branch", "--show-current"]).unwrap().trim(), "");
+        let req = naming_request(&db, key, chat, "Fix the sidebar")
+            .unwrap()
+            .unwrap();
+        assert!(req.instruction.contains("chore/"));
+        db::dispatch(
+            &db,
+            "setting",
+            &json!({"key":"branch_prefix","value":"personal/"}),
+        )
+        .unwrap();
+        assert!(naming_request(&db, key, chat, "Task")
+            .unwrap()
+            .unwrap()
+            .instruction
+            .contains("\"branch_prefixes\":[\"personal/\"]"));
+        fs::write(
+            repo.join("CONTRIBUTING.md"),
+            "## Branch naming\nKeep the ticket number before the task description.\n",
+        )
+        .unwrap();
+        let guided = naming_request(&db, key, chat, "Task").unwrap().unwrap();
+        assert!(
+            guided.instruction.contains("Keep the ticket number")
+                && guided.instruction.contains("\"branch_prefixes\":[]")
+        );
+        assert!(finish_names(
+            &mut db,
+            key,
+            chat,
+            &req,
+            Some((&json!({"title":"x","branch":"../escape"}), "session-one"))
+        )
+        .is_err());
+        db.execute(
+            "INSERT INTO repo_prefs VALUES(?,'prefix','team/')",
+            [registered["id"].as_str().unwrap()],
+        )
+        .unwrap();
+        let req = naming_request(&db, key, chat, "Fix the sidebar")
+            .unwrap()
+            .unwrap();
+        assert!(finish_names(
+            &mut db,
+            key,
+            chat,
+            &req,
+            Some((
+                &json!({"title":"Model title","branch":"fix/sidebar"}),
+                "session-one"
+            ))
+        )
+        .is_err());
+        finish_names(
+            &mut db,
+            key,
+            chat,
+            &req,
+            Some((
+                &json!({"title":"Model title","branch":"team/sidebar"}),
+                "session-one",
+            )),
+        )
+        .unwrap();
+        assert_eq!(
+            git(&dir, &["branch", "--show-current"]).unwrap().trim(),
+            "team/sidebar"
+        );
+        assert_eq!(
+            db::chat(&db, chat).unwrap().2.as_deref(),
+            Some("session-one")
+        );
+        assert!(naming_request(&db, key, chat, "Later").unwrap().is_none());
+        assert_eq!(
+            db.query_row(
+                "SELECT name FROM spaces WHERE id=?",
+                [w["space"].as_str().unwrap()],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "My title"
+        );
+        let manual = new(&mut db, "", "custom/branch");
+        let (root_id, chat) = (
+            manual["root"].as_str().unwrap(),
+            manual["chat"].as_str().unwrap(),
+        );
+        let req = naming_request(&db, root_id, chat, "A task")
+            .unwrap()
+            .unwrap();
+        finish_names(
+            &mut db,
+            root_id,
+            chat,
+            &req,
+            Some((
+                &json!({"title":"Agent title","branch":"ignored"}),
+                "session-two",
+            )),
+        )
+        .unwrap();
+        assert_eq!(
+            git(&root(&db, root_id).unwrap(), &["branch", "--show-current"])
+                .unwrap()
+                .trim(),
+            "custom/branch"
+        );
+        assert_eq!(
+            db.query_row("SELECT name FROM chats WHERE id=?", [chat], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "Agent title"
+        );
+    }
+    #[test]
+    fn archive_removes_only_managed_worktrees_and_restores_local_chat_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        repository(&repo);
+        let data = tmp.path().join("data");
+        db::init(&data).unwrap();
+        let mut db = db::open(&data).unwrap();
+        let spaces = tmp.path().join("NAC/workspaces");
+        let project = dispatch(&mut db, &spaces, "repo_add", &json!({"path":repo})).unwrap();
+        let w = dispatch(
+            &mut db,
+            &spaces,
+            "root_add",
+            &json!({"repo":project["id"],"name":"Demo","branch":"feat/demo"}),
+        )
+        .unwrap();
+        let (key, space, chat) = (
+            w["root"].as_str().unwrap(),
+            w["space"].as_str().unwrap(),
+            w["chat"].as_str().unwrap(),
+        );
+        let path = root(&db, key).unwrap();
+        let save =
+            |db: &mut Connection| archive::set_archived(db, &spaces, space, true, &[], &[], false);
+        let second = tmp.path().join("second");
+        repository(&second);
+        let second_repo = dispatch(&mut db, &spaces, "repo_add", &json!({"path":second})).unwrap();
+        let second_root = dispatch(
+            &mut db,
+            &spaces,
+            "root_add",
+            &json!({"repo":second_repo["id"],"space":space,"branch":"feat/demo"}),
+        )
+        .unwrap();
+        let second_dir = root(&db, second_root["root"].as_str().unwrap()).unwrap();
+        fs::write(second_dir.join("private.txt"), "keep").unwrap();
+        assert!(save(&mut db).is_err());
+        assert!(path.is_dir() && second_dir.join("private.txt").is_file());
+        fs::remove_file(second_dir.join("private.txt")).unwrap();
+        assert!(
+            archive::set_archived(&mut db, &spaces, space, true, &[chat.into()], &[], false)
+                .is_err()
+        );
+        assert!(
+            archive::set_archived(&mut db, &spaces, space, true, &[], &[key.into()], false)
+                .is_err()
+        );
+        fs::write(repo.join(".git/info/exclude"), ".env\n.context/\n").unwrap();
+        fs::write(path.join(".env"), "private value").unwrap();
+        assert!(save(&mut db).is_err());
+        assert!(path.join(".env").is_file());
+        let reviewed = close::preview(&db, space).unwrap();
+        fs::write(path.join("unpublished.txt"), "uncommitted").unwrap();
+        assert!(close::confirmed(
+            &db,
+            &json!({"space":space,"confirmation":reviewed["token"]})
+        )
+        .is_err());
+        fs::write(path.join("hello.txt"), "discarded edit").unwrap();
+        fs::create_dir_all(path.join(".context/attachments")).unwrap();
+        fs::write(path.join(".context/attachments/note"), "retain").unwrap();
+        db::add_message(&db, chat, "user", "keep this transcript").unwrap();
+        let reviewed = close::preview(&db, space).unwrap();
+        let discard = close::confirmed(
+            &db,
+            &json!({"space":space,"confirmation":reviewed["token"]}),
+        )
+        .unwrap();
+        archive::set_archived(&mut db, &spaces, space, true, &[], &[], discard).unwrap();
+        assert!(!path.exists());
+        assert!(!second_dir.exists());
+        assert!(repo.join("hello.txt").is_file());
+        assert!(git(&repo, &["show-ref", "--verify", "refs/heads/feat/demo"]).is_ok());
+        save(&mut db).unwrap();
+        archive::set_archived(&mut db, &spaces, space, false, &[], &[], false).unwrap();
+        assert!(second_dir.join("hello.txt").is_file());
+        assert!(!path.join(".env").exists() && !path.join("unpublished.txt").exists());
+        assert_eq!(
+            fs::read_to_string(path.join("hello.txt")).unwrap(),
+            "before\n"
+        );
+        assert_eq!(
+            fs::read_to_string(path.join(".context/attachments/note")).unwrap(),
+            "retain"
+        );
+        assert_eq!(
+            git(&path, &["branch", "--show-current"]).unwrap().trim(),
+            "feat/demo"
+        );
+        assert_eq!(
+            db::dispatch(&db, "history", &json!({"chat":chat})).unwrap()[0]["body"],
+            "keep this transcript"
+        );
+    }
+    #[test]
     fn worktrees_edits_checkpoints_and_multi_repo_are_consistent() {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
@@ -562,7 +887,12 @@ mod tests {
         .unwrap();
         let key = w["root"].as_str().unwrap();
         let dir = root(&db, key).unwrap();
-        assert!(dir.starts_with(workspaces.join(w["space"].as_str().unwrap())));
+        assert_eq!(
+            dir,
+            workspaces
+                .join(format!("A repo-{}", registered["id"].as_str().unwrap()))
+                .join(w["space"].as_str().unwrap())
+        );
         let chat = w["chat"].as_str().unwrap();
         fs::write(dir.join("hello.txt"), "staged\n").unwrap();
         git(&dir, &["add", "hello.txt"]).unwrap();
@@ -639,6 +969,35 @@ mod tests {
                 .unwrap()
                 .len(),
             1
+        );
+        // A second automatic creation may arrive with the same preview. A
+        // remote-tracking branch also reserves its name for other work.
+        git(
+            &repo,
+            &["update-ref", "refs/remotes/origin/test/sample-2", "HEAD"],
+        )
+        .unwrap();
+        let auto = dispatch(
+            &mut db,
+            &workspaces,
+            "root_add",
+            &json!({
+                "repo":registered["id"], "name":"Sample", "branch":"test/sample", "autoBranch":true,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            root(&db, auto["root"].as_str().unwrap()).unwrap().parent(),
+            dir.parent()
+        );
+        assert_eq!(
+            git(
+                &root(&db, auto["root"].as_str().unwrap()).unwrap(),
+                &["branch", "--show-current"]
+            )
+            .unwrap()
+            .trim(),
+            "test/sample-3"
         );
     }
 }
