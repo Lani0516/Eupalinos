@@ -9,11 +9,11 @@ pub(super) fn run(
     jobs: &Jobs,
     chat: &str,
     provider: &str,
-    model: &str,
+    options: &crate::models::Options,
     instruction: &str,
     db: &rusqlite::Connection,
 ) -> Result<(Value, String)> {
-    cmd.args(cli_args(provider, None, model, true, "", instruction));
+    cmd.args(cli_args(provider, None, options, true, instruction));
     let mut child = jobs.spawn(chat, &mut cmd)?;
     write_prompt(&mut child, provider, instruction);
     let stderr = child.stderr.take().unwrap();

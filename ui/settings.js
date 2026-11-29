@@ -13,6 +13,9 @@ import {
   observeIdentity,
 } from "./identity.js";
 
+import { mountModelPresets } from "./model-presets.js";
+import { updatePresets } from "./model-choice.js";
+
 const pages = [
   [
     "Personal",
@@ -141,7 +144,8 @@ export function createSettings(ctx) {
     usage = null,
     feedback = "",
     serial = 0,
-    previousFocus = null;
+    previousFocus = null,
+    afterClose = null;
   const open = () => !!screen;
   const repository = () => s.repos.find((r) => r.id === page);
   const rp = (id, key) =>
@@ -389,6 +393,8 @@ export function createSettings(ctx) {
         return shortcuts(val("send_key", "enter"));
       case "models":
         return (
+          '<div class="model-presets"></div>' +
+          `<h2 class="pref-section">${L("Defaults when the preset list is empty", "預設清單空白時使用")}</h2>` +
           form(
             "provider",
             L("Default agent", "預設代理"),
@@ -750,6 +756,13 @@ export function createSettings(ctx) {
       return;
     }
     b.innerHTML = `<h1>${esc(pageTitle(page))}</h1>${content(page)}`;
+    const presetRoot = b.querySelector(".model-presets");
+    if (presetRoot)
+      mountModelPresets(presetRoot, s, (transform) => {
+        const write = writes.then(() => updatePresets(s, transform));
+        writes = write.catch(() => {});
+        return write;
+      });
     const filter = b.querySelector("#shortcut-filter");
     if (filter) {
       filter.value = shortcutQuery;
@@ -789,7 +802,8 @@ export function createSettings(ctx) {
       next === "guide" ? L("First-run guide", "初次使用導覽") : t("Settings"),
     );
   }
-  async function show(id = "general", repoTab = "Scripts") {
+  async function show(id = "general", repoTab = "Scripts", onReturn) {
+    if (!screen) afterClose = onReturn;
     if ($("#dialog").open) $("#dialog").close();
     activate("settings");
     page = id || "general";
@@ -834,6 +848,8 @@ export function createSettings(ctx) {
     if (previousFocus?.isConnected)
       previousFocus.focus({ preventScroll: true });
     previousFocus = null;
+    afterClose?.();
+    afterClose = null;
   }
   function choiceCards(key, items, selected) {
     return `<div class="theme-options">${items.map(([v, label]) => `<button type="button" data-choice="${key}" data-value="${v}" aria-pressed="${v === selected}" class="theme-sample ${v === selected ? "chosen" : ""}"><span aria-hidden="true" class="theme-preview sample-${v}"><b>Aa</b><i></i><span></span></span><span>${esc(label)} ${v === selected ? icon("Check", 14) : ""}</span></button>`).join("")}</div>`;

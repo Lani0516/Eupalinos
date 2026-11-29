@@ -3,6 +3,7 @@ mod db;
 mod git;
 mod github;
 mod menus;
+mod models;
 mod preferences;
 #[cfg(feature = "desktop-qa")]
 mod qa;
@@ -93,10 +94,17 @@ async fn dispatch(
     }
     if op == "ready" {
         #[cfg(feature = "desktop-qa")]
-        app.get_webview_window("main")
-            .ok_or("Missing window")?
-            .eval(include_str!("../../tests/desktop.qa.js"))
-            .map_err(err)?;
+        {
+            let window = app.get_webview_window("main").ok_or("Missing window")?;
+            if dir.join("qa-models").is_file() {
+                window
+                    .eval(include_str!("../../tests/models.qa.js"))
+                    .map_err(err)?;
+            }
+            window
+                .eval(include_str!("../../tests/desktop.qa.js"))
+                .map_err(err)?;
+        }
         if std::env::var_os("NAC_TIMING").is_some() {
             eprintln!("workspace-ready-ms={}", state.started.elapsed().as_millis());
         }
@@ -112,6 +120,7 @@ async fn dispatch(
         }
         let _workspace_guard = git::archive::guard(&db,&dir,&op,&data)?;
         match op.as_str() {
+            "model_catalog" => Ok(json!(models::catalog(&db, &dir, arg(&data, "provider")?, data["root"].as_str(), data["model"].as_str())?)),
             "workspace_signals"=>git::close::signals(&db,&data),
             "workspace_close_preview"=>git::close::preview(&db,arg(&data,"space")?),
             "space_edit" if data["field"]=="archived" => {
@@ -193,7 +202,10 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             #[cfg(feature = "desktop-qa")]
-            if app.config().identifier != "dev.nac.qa" || std::env::var_os("NAC_DATA_DIR").is_none()
+            if !matches!(
+                app.config().identifier.as_str(),
+                "dev.nac.qa" | "dev.nac.qa.models"
+            ) || std::env::var_os("NAC_DATA_DIR").is_none()
             {
                 return Err(
                     "QA requires a separate identifier and a disposable data directory".into(),

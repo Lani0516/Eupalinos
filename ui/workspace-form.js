@@ -6,8 +6,8 @@ import {
   formDialog,
   icon,
   modal,
-  providers,
 } from "./common.js";
+import { bindModelField, modelField, newChoice } from "./model-choice.js";
 import { L, t } from "./locale.js";
 
 function selector(name, label, options, selected, glyph = "") {
@@ -18,8 +18,8 @@ export function openWorkspaceForm({
   repos,
   repoId,
   attachBranch,
-  defaultAgent,
-  agentModels,
+  state,
+  manageModels,
   commandEnter,
   prefixFor,
   baseFor,
@@ -34,19 +34,8 @@ export function openWorkspaceForm({
     repoId,
     attaching ? "FolderGit2" : "",
   );
-  const agents = Object.fromEntries(
-    Object.entries(providers).map(([id, name]) => [
-      id,
-      agentModels[id] ? name + " · " + agentModels[id] : name,
-    ]),
-  );
-  const agentSelect = selector(
-    "provider",
-    t("Agent"),
-    agents,
-    defaultAgent,
-    "Bot",
-  );
+  const initial = newChoice(state.settings);
+  const agentSelect = modelField(initial);
   const baseLabel = t("Start from"),
     branches = L("Branches", "分支"),
     tags = L("Tags", "標籤");
@@ -82,6 +71,7 @@ export function openWorkspaceForm({
         submitWorkspace,
       );
   const form = d.querySelector("form");
+  const selection = bindModelField(form, initial, state, manageModels);
   const { repo, branch, base, draft } = form.elements;
   const trigger = form.querySelector(".base-trigger"),
     picker = form.querySelector("#base-picker"),
@@ -105,10 +95,11 @@ export function openWorkspaceForm({
     values.branch =
       branch.value.trim() || (attaching ? branch.placeholder : "");
     if (!attaching) values.agentNaming = true;
+    const options = selection();
     closePicker();
     let result;
     try {
-      result = await create(values);
+      result = await create({ ...values, options });
     } catch (e) {
       if (
         String(e).includes(`a branch named '${values.branch}' already exists`)
@@ -133,7 +124,7 @@ export function openWorkspaceForm({
       caption.textContent = idle;
     }
     if (form.isConnected) d.close();
-    await enter(result, values.repo, draft, values.provider);
+    await enter(result, values.repo, draft, options);
   }
   function select(ref) {
     base.value = ref.value;
@@ -333,14 +324,13 @@ export function openWorkspaceForm({
   }
   d.addEventListener("pointerdown", outside);
   window.addEventListener("resize", position);
-  d.addEventListener(
-    "close",
-    () => {
-      window.removeEventListener("resize", position);
-      d.removeEventListener("pointerdown", outside);
-    },
-    { once: true },
-  );
+  function dispose() {
+    if (form.isConnected && (d.open || d.dataset.editingPresets)) return;
+    window.removeEventListener("resize", position);
+    d.removeEventListener("pointerdown", outside);
+    d.removeEventListener("close", dispose);
+  }
+  d.addEventListener("close", dispose);
   if (draft)
     draft.onkeydown = (e) => {
       if (

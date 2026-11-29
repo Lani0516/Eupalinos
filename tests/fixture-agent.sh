@@ -1,8 +1,27 @@
 #!/bin/sh
 # A deterministic Codex JSONL peer for desktop tests; no model or account needed.
 set -eu
+if [ "$*" = "debug models" ]; then
+    cat <<'JSON'
+{"models":[
+ {"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","visibility":"list","supported_reasoning_levels":[{"effort":"medium"},{"effort":"max"},{"effort":"ultra"}],"service_tiers":[{"id":"priority"},{"id":"ultrafast"}]},
+ {"slug":"gpt-6.2-astra","display_name":"GPT-6.2 Astra","visibility":"list","supported_reasoning_levels":[{"effort":"high"},{"effort":"max"}],"service_tiers":[{"id":"priority"}]},
+ {"slug":"hidden-model","visibility":"hide"}]}
+JSON
+    exit 0
+fi
 prompt=$(cat)
 case "$prompt" in
+ *'"subtype":"initialize"'*)
+    echo '{"type":"control_response","response":{"request_id":"models","subtype":"success","response":{"models":[{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","supportedEffortLevels":["low","medium","high","xhigh","max"],"supportsFastMode":true},{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5","supportedEffortLevels":["low","high"]}]}}}'
+    exit 0 ;;
+esac
+case "$prompt" in
+  "Check model options"|"Check resumed model options")
+    echo '{"type":"thread.started","thread_id":"44444444-4444-4444-8444-444444444444"}'
+    # Echo exact argv to the isolated transcript so QA can check what reached the process.
+    python3 -c 'import json,sys; print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":json.dumps(sys.argv[1:])}}))' "$@"
+    exit 0 ;;
   "NAC workspace naming"*)
     test -z "$(git branch --show-current)"
     case "$prompt" in *'"branch_prefixes":["topic/","fix/"]'*) ;; *) exit 3;; esac

@@ -43,7 +43,13 @@ GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的�
 
 在 **General** 可指定 Enter 或 ⌘Enter 傳送、後續訊息排隊或中斷再繼續、完成音效與背景通知、手動排序，以及長文字貼上行為。輸入區支援貼上、拖放圖片和選取文字檔；超過 5,000 字元可自動轉為附件。超過三個附件時可展開完整清單，逐一檢查或移除。圖片和文字存在該 worktree 的 `.context/attachments/`，新附件目錄含 Git 忽略規則。Codex 另以 `--image` 接收圖片，其他 CLI 會取得工作區檔案參照。
 
-**Usage** 和輸入框上方只顯示 CLI 實際回報的資訊。用量頁可依代理查看輸入與輸出 token，破折號代表缺少回報值。新聊天的輸入框會先留給草稿，有數據後才出現用量列。**Agents** 可覆寫執行檔位置，**Default models** 可為每個 CLI 單獨指定模型。
+**Usage** 和輸入框上方只顯示 CLI 實際回報的資訊。用量頁可依代理查看輸入與輸出 token，破折號代表缺少回報值。新聊天的輸入框會先留給草稿，有數據後才出現用量列。**Agents** 可覆寫執行檔位置。
+
+在 **設定 → 預設模型** 可將可用模型拖到上方、點選模型加入，或用方向按鈕更改順序。選取預設後可設定推理強度和速度。第一項會用於新聊天與新工作區。聊天輸入框的模型選單可切換同一代理的模型，下一則訊息會採用所選設定。清單留空時沿用原有的代理預設。
+
+Codex 的速度選項來自目前 CLI 回報的模型清單。**Ultra** 是推理強度，**Ultrafast** 是速度，兩者可以分開選擇。Pro 200 的 Ultrafast 支援 GPT-6.2 Sol。Pro 500 另支援 GPT-6.2 Astra、GPT-6 Astra 與 GPT-6.1 Sol。[OpenAI 方案與模型說明](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
+
+Claude Code 的清單取自 CLI 初始化回應中的模型、推理強度和 Fast 能力。使用 Fast 仍取決於帳號或組織權限。訂閱方案使用 Fast 會消耗額外點數。[Claude Code 推理強度](https://code.claude.com/docs/en/model-config) · [Fast 模式](https://code.claude.com/docs/en/fast-mode)
 
 ## 資料與操作
 

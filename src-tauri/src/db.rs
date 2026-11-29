@@ -60,6 +60,7 @@ pub fn init(dir: &Path) -> Result<()> {
     CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,space TEXT REFERENCES spaces(id),repo TEXT REFERENCES repos(id),path TEXT NOT NULL UNIQUE,branch TEXT NOT NULL,base TEXT NOT NULL,UNIQUE(space,repo));
     CREATE TABLE IF NOT EXISTS remote_roots(id TEXT PRIMARY KEY,space TEXT UNIQUE REFERENCES spaces(id),host TEXT NOT NULL,path TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),name TEXT NOT NULL,provider TEXT DEFAULT 'codex',remote_id TEXT,created INTEGER DEFAULT(unixepoch()));
+    CREATE TABLE IF NOT EXISTS chat_model(chat TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE, model TEXT, effort TEXT, fast INTEGER NOT NULL DEFAULT 0, speed TEXT);
     CREATE TABLE IF NOT EXISTS workspace_naming(root TEXT PRIMARY KEY REFERENCES roots(id),chat TEXT NOT NULL REFERENCES chats(id),need_title INTEGER NOT NULL,need_branch INTEGER NOT NULL,proposal TEXT,session TEXT);
     CREATE TABLE IF NOT EXISTS archived_checkouts(root TEXT PRIMARY KEY REFERENCES roots(id),record TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY,chat TEXT REFERENCES chats(id),role TEXT NOT NULL,body TEXT NOT NULL,created INTEGER DEFAULT(unixepoch()));
@@ -76,7 +77,19 @@ pub fn init(dir: &Path) -> Result<()> {
     CREATE TABLE IF NOT EXISTS chat_status(chat TEXT PRIMARY KEY REFERENCES chats(id),context_used INTEGER,context_max INTEGER,limit_used REAL,window_minutes INTEGER,auth TEXT);
     CREATE INDEX IF NOT EXISTS usage_chat ON turn_usage(chat,id);
     CREATE TABLE IF NOT EXISTS checkpoints(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),chat TEXT REFERENCES chats(id),tree TEXT NOT NULL,head TEXT NOT NULL,created INTEGER DEFAULT(unixepoch()));
-    ").map_err(err)
+    ").map_err(err)?;
+    let has_speed: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_model') WHERE name='speed')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !has_speed {
+        db.execute("ALTER TABLE chat_model ADD COLUMN speed TEXT", [])
+            .map_err(err)?;
+    }
+    Ok(())
 }
 pub fn rows<P: rusqlite::Params>(db: &Connection, sql: &str, p: P) -> Result<Value> {
     use rusqlite::types::ValueRef;
@@ -232,7 +245,7 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
             "repos":rows(db,"SELECT * FROM repos ORDER BY name",[])?,
             "spaces":rows(db,"SELECT * FROM spaces ORDER BY pinned DESC,created DESC,rowid DESC",[])?,
             "roots":rows(db,"SELECT id,space,repo,path,branch,base,'local' AS kind,NULL AS host,EXISTS(SELECT 1 FROM workspace_naming WHERE root=roots.id) AS naming FROM roots UNION ALL SELECT id,space,NULL,path,'','','ssh',host,0 FROM remote_roots",[])?,
-            "chats":rows(db,"SELECT id,root,name,provider FROM chats ORDER BY rowid",[])?,
+            "chats":rows(db,"SELECT c.id,c.root,c.name,c.provider,m.model,m.effort,coalesce(m.speed,case when m.fast=1 then 'fast' end) AS speed FROM chats c LEFT JOIN chat_model m ON m.chat=c.id ORDER BY c.rowid",[])?,
             "repoPrefs":rows(db,"SELECT * FROM repo_prefs",[])?,
             "settings":rows(db,"SELECT * FROM settings",[])?
         })),
@@ -245,12 +258,21 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
             let key = id();
             let provider = v["provider"].as_str().unwrap_or("codex");
             crate::agent::validate_provider(provider)?;
-            db.execute(
+            let tx = db.unchecked_transaction().map_err(err)?;
+            tx.execute(
                 "INSERT INTO chats(id,root,name,provider) VALUES(?,?,?,?)",
                 params![key, arg(v, "root")?, "New chat", provider],
             )
             .map_err(err)?;
+            crate::models::save(&tx, &key, provider, &v["options"])?;
+            tx.commit().map_err(err)?;
             Ok(json!(key))
+        }
+        "chat_model" => {
+            let key = arg(v, "chat")?;
+            let (_, provider, _) = chat(db, key)?;
+            crate::models::save(db, key, &provider, &v["options"])?;
+            Ok(Value::Null)
         }
         "rename_chat" => {
             db.execute(
@@ -340,6 +362,7 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
                 "env_file",
                 "artifacts",
                 "tools_open",
+                "model_presets",
                 "model_codex",
                 "model_claude",
                 "model_cursor",
@@ -361,6 +384,9 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
             }
             let value = v["value"].as_str().unwrap_or("");
             let tx = db.unchecked_transaction().map_err(err)?;
+            if k == "model_presets" {
+                crate::models::validate_presets(value)?;
+            }
             if k == "update_mode" {
                 if !["notify", "auto", "manual"].contains(&value) {
                     return Err("Unknown update mode".into());

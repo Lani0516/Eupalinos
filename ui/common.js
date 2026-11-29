@@ -2,6 +2,9 @@ import { t } from "./locale.js";
 import { invoke } from "@tauri-apps/api/core";
 import {
   createElement,
+  Zap,
+  GripVertical,
+  Trash2,
   Palette,
   Keyboard,
   UserCircle,
@@ -91,6 +94,9 @@ import {
   X,
 } from "lucide";
 const icons = {
+  Zap,
+  GripVertical,
+  Trash2,
   Palette,
   Keyboard,
   UserCircle,
@@ -208,6 +214,11 @@ export const providers = {
   opencode: "OpenCode",
   cursor: "Cursor Agent",
 };
+export function agentLogo(provider) {
+  return Object.hasOwn(providers, provider)
+    ? `<img class="agent-logo brand-${provider}" src="./brands/${provider}.svg" width="16" height="16" alt="">`
+    : icon("Cpu");
+}
 export function logo(small = false) {
   const size = small ? 16 : 36;
   return `<svg class="eupalinos-mark" width="${size}" height="${size}" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><use href="./eupalinos.svg#notehead"></use></svg>`;

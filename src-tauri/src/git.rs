@@ -231,6 +231,7 @@ fn add_root(db: &mut Connection, workspaces: &Path, v: &Value) -> Result<Value> 
         params![chat, key, "New chat", provider],
     )
     .map_err(err)?;
+    crate::models::save(&tx, &chat, provider, &v["options"])?;
     fs::create_dir_all(&folder).map_err(err)?;
     if need_branch || need_title {
         tx.execute(

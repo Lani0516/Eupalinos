@@ -34,6 +34,22 @@
   try {
     const { dir, again, remote_restart, update_scenario, version } =
       await call("qa_context");
+    if (window.qaModels) {
+      await window.qaModels({
+        call,
+        delay,
+        until,
+        el,
+        click,
+        action,
+        text,
+        assert,
+        dir,
+        again,
+      });
+      await call("qa_done", { ok: true, results });
+      return;
+    }
     if (update_scenario) {
       const notice = el("#update-notice");
       if (version.endsWith("-qa.1") && update_scenario !== "manual-idle") {
@@ -129,6 +145,18 @@
       input.value = value;
       input.dispatchEvent(new Event("change", { bubbles: true }));
       await delay(120);
+    }
+    async function chooseAgent(provider) {
+      await click("#dialog .model-control");
+      await click('#model-picker [data-page="providers"]');
+      await click(`#model-picker [data-provider="${provider}"]`);
+      el("#model-picker input").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
     }
     await choice('[data-pref="language"]', "zh-Hant");
     assert(
@@ -625,7 +653,7 @@
     await click(".ref-overrides summary");
     text(el('[name="name"]'), "修正導覽");
     text(el('[name="branch"]'), "work/navigation");
-    await choice('[name="provider"]', "claude");
+    await chooseAgent("claude");
     await choice('[name="repo"]', secondRepo.id);
     await until(() => !el(".base-trigger").disabled, "Second repository ready");
     assert(
@@ -636,7 +664,7 @@
       "Changing repositories preserves the name, edited branch and agent",
     );
     await choice('[name="repo"]', r.id);
-    await choice('[name="provider"]', "codex");
+    await chooseAgent("codex");
     await until(
       () => !el(".base-trigger").disabled,
       "Original repository ready",
@@ -830,7 +858,7 @@
       "Changing repositories preserves both empty name overrides",
     );
     await choice('[name="repo"]', secondRepo.id);
-    await choice('[name="provider"]', "claude");
+    await chooseAgent("claude");
     const retryText = "保留第一則訊息";
     text(el('[name="draft"]'), retryText);
     await click("#dialog [type=submit]");

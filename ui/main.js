@@ -7,7 +7,6 @@ import {
   logo,
   button,
   row,
-  choices,
   field,
   modal,
   call,
@@ -15,6 +14,13 @@ import {
   timeAgo,
   providers,
 } from "./common.js";
+import {
+  bindModelField,
+  modelCaption,
+  modelField,
+  newChoice,
+  optionsFor,
+} from "./model-choice.js";
 import { L, t, language } from "./locale.js";
 import {
   checkUpdates,
@@ -33,7 +39,6 @@ import {
 } from "./navigation.js";
 import {
   drawComposer,
-  modelFor,
   parts,
   clearParts,
   removePart,
@@ -576,10 +581,8 @@ async function workspaceForm(repoId, attach = false) {
     attachBranch: attach
       ? (S.root.branch || S.root.base).split("/").pop()
       : undefined,
-    defaultAgent: S.settings.provider || "codex",
-    agentModels: Object.fromEntries(
-      Object.keys(providers).map((id) => [id, modelFor(S, id)]),
-    ),
+    state: S,
+    manageModels: editPresets,
     commandEnter: S.settings.send_key === "command",
     prefixFor: (id, projectPrefix) =>
       repoPref(
@@ -591,7 +594,7 @@ async function workspaceForm(repoId, attach = false) {
       repoPref(id, "base", projectBase || S.settings.default_base),
     create: (values) =>
       call("root_add", { ...values, ...(attach ? { space } : {}) }),
-    async enter(result, repo, draft, provider) {
+    async enter(result, repo, draft, options) {
       const prompt = draft?.trim(),
         key = "draft." + result.chat;
       if (prompt) setLocal(key, draft);
@@ -611,8 +614,7 @@ async function workspaceForm(repoId, attach = false) {
             {
               chat: result.chat,
               prompt,
-              model: modelFor(S, provider),
-              effort: S.settings.effort || "",
+              ...options,
               plan: S.plan,
             },
             result.naming,
@@ -645,18 +647,46 @@ async function workspaceForm(repoId, attach = false) {
   });
 }
 function newChatForm() {
-  if (!S.root) throw Error("Open a workspace first");
-  modal(
+  const root = S.root,
+    space = S.space;
+  if (!root) throw Error(t("Open a workspace first"));
+  const initial = newChoice(S.settings, S.chat?.provider);
+  const d = modal(
     "New chat",
-    `<label>${t("Agent")}<select name="provider">${choices(providers, S.chat?.provider || S.settings.provider || "codex")}</select></label>`,
-    async (f) => {
-      const id = await call("new_chat", { root: S.root.id, ...f });
+    modelField(initial),
+    async () => {
+      const options = selection();
+      const id = await call("new_chat", {
+        root: root.id,
+        provider: options.provider,
+        options,
+      });
+      d.close();
       await load();
-      await navigate(S.space.id, S.root.id, id);
+      await navigate(space.id, root.id, id);
       $("#prompt")?.focus();
     },
     "Start chat",
   );
+  const selection = bindModelField(
+    d.querySelector("form"),
+    initial,
+    S,
+    editPresets,
+  );
+}
+async function editPresets() {
+  const draft = $("#dialog");
+  const form = draft.open && draft.querySelector("form");
+  if (form) draft.dataset.editingPresets = "true";
+  const restore = () => {
+    delete draft.dataset.editingPresets;
+    if (form?.isConnected && !draft.open) {
+      draft.showModal();
+      form.querySelector(".model-control")?.focus();
+    }
+  };
+  await (await getExperience()).show("models", "Scripts", restore);
 }
 let zoomWrite = Promise.resolve(),
   zoomIntent = null;
@@ -858,8 +888,7 @@ async function send(forceQueue = false) {
     chat,
     prompt,
     images: clips.filter((c) => c.mime.startsWith("image/")).map((c) => c.path),
-    model: modelFor(S),
-    effort: S.settings.effort || "",
+    ...optionsFor(S.settings, S.chat.provider, S.chat),
     plan: S.plan,
   };
   const queued =
@@ -1411,24 +1440,31 @@ async function act(a, el) {
     case "pick-path":
       return inputPrompt("@" + path);
     case "agent-options": {
-      const provider = S.chat.provider;
-      const effort =
-        provider === "codex"
-          ? `<label>${L("Reasoning effort", "推理強度")}<select name="effort">${choices({ "": t("CLI default"), low: L("Low", "低"), medium: L("Medium", "中"), high: L("High", "高"), xhigh: L("Extra high", "極高") }, S.settings.effort || "")}</select></label>`
-          : "";
-      return modal(
-        "Agent options",
-        `<p class="hint">${esc(L("These defaults apply to all " + nameOf(provider) + " chats on this Mac.", "這些預設值會套用到這台 Mac 上所有 " + nameOf(provider) + " 聊天。"))}</p>${field("Model override", "model", modelFor(S), `placeholder="${t("CLI default")}"`)}${effort}${row("agent-terminal", "SquareTerminal", "Open interactive agent CLI")}`,
-        async (f) => {
-          for (const [key, value] of Object.entries(f))
-            await call("setting", {
-              key: key === "model" ? "model_" + provider : key,
-              value,
-            });
-          await load();
-          composer();
+      const chat = S.chat;
+      if (!chat) return;
+      const { openModelPicker } = await import("./model-picker.js");
+      const anchor = () =>
+        S.screen === "chat" &&
+        S.chat?.id === chat.id &&
+        $("#composer .model-control");
+      return openModelPicker({
+        anchor,
+        state: S,
+        rootId: chat.root,
+        choice: {
+          provider: chat.provider,
+          ...optionsFor(S.settings, chat.provider, chat),
         },
-      );
+        async change(next) {
+          await call("chat_model", { chat: chat.id, options: next });
+          const saved = S.chats.find((c) => c.id === chat.id);
+          if (saved) Object.assign(saved, next);
+          if (anchor()) anchor().innerHTML = modelCaption(next);
+        },
+        returnFocus: () => anchor() && $("#prompt"),
+        manage: editPresets,
+        terminal: () => act("agent-terminal"),
+      });
     }
     case "term-menu":
       if (!S.root) return;
@@ -1759,7 +1795,11 @@ async function boot() {
     }),
     listen("menu-action", ({ payload }) => {
       if (payload === "check-updates") return void checkUpdates();
-      if ($("#project-picker").open && !payload.startsWith("zoom-")) return;
+      if (
+        ($("#project-picker").open || $("#model-picker")?.open) &&
+        !payload.startsWith("zoom-")
+      )
+        return;
       if (experience?.open() && !payload.startsWith("zoom-")) {
         if (payload === "search") $("#settings-search")?.focus();
         else if (payload === "preferences") settings().catch(toast);
@@ -1823,6 +1863,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (
+    $("#model-picker")?.open ||
     experience?.key(e) ||
     experience?.open() ||
     $("#dialog").open ||

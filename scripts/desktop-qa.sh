@@ -4,6 +4,13 @@ cd "$(dirname "$0")/.."
 mkdir -p .context
 qa_dir="$(mktemp -d "$PWD/.context/desktop-qa.XXXXXX")"
 printf '%s\n' "$qa_dir" > .context/last-qa-path
+qa_name="NAC QA"
+qa_id="dev.nac.qa"
+if [[ ${1:-} == --models ]]; then
+    touch "$qa_dir/qa-models"
+    qa_name="NAC Models QA"
+    qa_id="dev.nac.qa.models"
+fi
 git init -q -b main "$qa_dir/fixture"
 git -C "$qa_dir/fixture" config user.name Fixture
 git -C "$qa_dir/fixture" config user.email fixture@localhost
@@ -69,8 +76,8 @@ printf '#!/bin/sh\nexit 99\n' > "$qa_dir/fixture-bin/brew"
 chmod 700 "$qa_dir/fixture-bin/brew"
 git -C "$qa_dir/fixture" remote add origin https://github.com/other-owner/fixture.git
 # A separate bundle name and ID isolate both SQLite and the WKWebView data store.
-npx --no-install tauri build --bundles app --features desktop-qa --config '{"identifier":"dev.nac.qa","productName":"NAC QA","plugins":{"updater":{"endpoints":[]}}}'
-qa_app="$PWD/src-tauri/target/release/bundle/macos/NAC QA.app"
+npx --no-install tauri build --bundles app --features desktop-qa --config "{\"identifier\":\"$qa_id\",\"productName\":\"$qa_name\",\"plugins\":{\"updater\":{\"endpoints\":[]}}}"
+qa_app="$PWD/src-tauri/target/release/bundle/macos/$qa_name.app"
 qa_pid=""
 finish(){
     if [[ -n "$qa_pid" ]]; then
@@ -102,6 +109,14 @@ launch(){
     python3 -c 'import json,sys;sys.exit(not json.load(open(sys.argv[1]))["ok"])' "$qa_dir/result.json"
 }
 launch
+if [[ -f "$qa_dir/qa-models" ]]; then
+    quit_app
+    mv "$qa_dir/result.json" "$qa_dir/first-pass"
+    launch
+    quit_app
+    for shot in model-presets model-picker; do cp "$qa_dir/$shot.png" ".context/$shot.png"; done
+    exit 0
+fi
 for shot in local-workspace remote-project settings-general first-run composer agent-activity workspace-tools-chat workspace-tools-preview project-hosts project-folders workspace-create branch-picker workspace-close settings-appearance settings-shortcuts settings-agents settings-usage empty-chat; do
     for ((i=0;i<60;i++)); do [[ -s "$qa_dir/$shot.png" ]] && break; sleep .1; done
     test -s "$qa_dir/$shot.png"

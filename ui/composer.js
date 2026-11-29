@@ -1,4 +1,5 @@
 import { $, esc, icon, button, call, toast } from "./common.js";
+import { modelCaption, optionsFor } from "./model-choice.js";
 import { L, t } from "./locale.js";
 const totals = new Map(),
   influx = new Map(),
@@ -19,9 +20,6 @@ const number = (v) =>
         notation: "compact",
         maximumFractionDigits: 1,
       }).format(v);
-export function modelFor(s, provider = s.chat?.provider) {
-  return s.settings["model_" + provider] ?? s.settings.model ?? "";
-}
 export function parts(chat) {
   return files(chat);
 }
@@ -227,7 +225,10 @@ export function drawComposer(s, act, refresh, provider) {
   const running = s.active.includes(chat),
     clips = files(chat),
     queued = queueCount(chat),
-    model = esc(modelFor(s) || provider);
+    model = modelCaption({
+      provider: s.chat.provider,
+      ...optionsFor(s.settings, s.chat.provider, s.chat),
+    });
   const attachments = el.querySelector(".attachments");
   const expanded =
     attachments?.dataset.chat === chat &&
@@ -243,7 +244,7 @@ export function drawComposer(s, act, refresh, provider) {
   el.innerHTML = `${s.settings.usage_strip !== "off" ? `<div class="status-strip" id="chat-status" data-chat="${chat}">${strip(chat)}</div>` : ""}<div class="composer-box"><textarea id="prompt" aria-label="${t("Message")}" placeholder="${L("Message " + provider + "…", "傳訊息給 " + provider + "⋯")}"></textarea>
  ${attachmentList(chat, clips, expanded)}
  ${queued ? `<div class="queue-status">${L(queued + " queued", queued + " 則待送訊息")} ${!running ? '<button data-action="resume-queue">' + L("Resume", "繼續傳送") + "</button>" : ""} · <button data-action="clear-queue">${t("Cancel")}</button></div>` : ""}
- <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" title="${model}">${icon("Bot", 15)}<span class="model-name">${model}</span>${icon("ChevronDown", 12)}</button><button class="text-button" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span>${running ? button("stop", "Square", t("Stop")) : ""}${button("attach-menu", "Paperclip", t("Add attachment"))}<button class="send" data-action="send" aria-label="${running ? sendLabel : t("Send message")}" title="${sendLabel} (${sendKey})"><span>${sendLabel}</span>${icon(running ? "ListEnd" : "CornerDownLeft", 15)}</button></div></div>`;
+ <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Model options", "模型選項")}">${model}</button><button class="text-button" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span>${running ? button("stop", "Square", t("Stop")) : ""}${button("attach-menu", "Paperclip", t("Add attachment"))}<button class="send" data-action="send" aria-label="${running ? sendLabel : t("Send message")}" title="${sendLabel} (${sendKey})"><span>${sendLabel}</span>${icon(running ? "ListEnd" : "CornerDownLeft", 15)}</button></div></div>`;
   const p = $("#prompt");
   const more = el.querySelector(".more-attachments");
   if (more) {
