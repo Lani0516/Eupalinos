@@ -1,3 +1,4 @@
+import { installChoiceFields } from "./choice-field.js";
 import { listen } from "@tauri-apps/api/event";
 import {
   $,
@@ -1667,6 +1668,7 @@ async function act(a, el) {
       return showFile("diff", path, { scope: "commit", commit: id });
   }
 }
+installChoiceFields();
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el || el.disabled) return;
@@ -1675,8 +1677,19 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("change", (e) => {
   if (e.target.id === "diff-scope") {
-    S.file.scope = e.target.value;
-    render().catch(toast);
+    const file = S.file,
+      restore = document.activeElement === e.target;
+    file.scope = e.target.value;
+    render()
+      .then(() => {
+        if (
+          restore &&
+          S.file === file &&
+          document.activeElement === document.body
+        )
+          $("#diff-scope")?.focus({ preventScroll: true });
+      })
+      .catch(toast);
   }
 });
 $("#dialog").addEventListener("click", (e) => {
@@ -1796,7 +1809,9 @@ async function boot() {
     listen("menu-action", ({ payload }) => {
       if (payload === "check-updates") return void checkUpdates();
       if (
-        ($("#project-picker").open || $("#model-picker")?.open) &&
+        ($("#project-picker").open ||
+          $("#model-picker")?.open ||
+          $("#choice-menu")?.open) &&
         !payload.startsWith("zoom-")
       )
         return;
@@ -1864,6 +1879,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (
     $("#model-picker")?.open ||
+    $("#choice-menu")?.open ||
     experience?.key(e) ||
     experience?.open() ||
     $("#dialog").open ||

@@ -27,3 +27,17 @@ test("native bridge is limited to the project window", async () => {
     !cap.permissions.some((p) => p.startsWith("shell:") || p.startsWith("fs:")),
   );
 });
+
+test("every in-app dropdown uses the themed list", async () => {
+  const assets = (await readdir("ui")).filter((name) =>
+    /\.(?:html|js)$/.test(name),
+  );
+  for (const name of assets) {
+    const source = await readFile("ui/" + name, "utf8");
+    assert.doesNotMatch(
+      source,
+      /<select(?:\s|>)|createElement\(\s*["']select["']/i,
+      name,
+    );
+  }
+});

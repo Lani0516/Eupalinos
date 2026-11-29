@@ -1,3 +1,4 @@
+import { choiceField } from "./choice-field.js";
 import { open as choosePath } from "@tauri-apps/plugin-dialog";
 import { $, call, esc, icon, toast } from "./common.js";
 import { L, t } from "./locale.js";
@@ -31,12 +32,22 @@ export function openProjectPicker({
 }) {
   const d = $("#project-picker");
   if (d.open) return;
-  d.innerHTML = `<header><div class="picker-location">${icon("Monitor")}<select aria-label="${L("Project location", "專案位置")}" id="picker-location"><option value="local">${t("Local")}</option><option value="remote">${L("Remote (SSH)", "遠端（SSH）")}</option></select>${icon("ChevronDown", 13)}</div><h2 id="project-title">${t("Add project")}</h2>${tool("cancel", "X", t("Close"))}</header>
+  d.innerHTML = `<header>${choiceField({
+    id: "picker-location",
+    label: L("Project location", "專案位置"),
+    value: location,
+    items: [
+      ["local", t("Local")],
+      ["remote", L("Remote (SSH)", "遠端（SSH）")],
+    ],
+    leading: "Monitor",
+    variant: "choice-inline",
+  })}<h2 id="project-title">${t("Add project")}</h2>${tool("cancel", "X", t("Close"))}</header>
     <div class="picker-body"></div><div class="picker-error" role="alert" hidden></div>
     <footer><div class="picker-selection"></div><button type="button" data-pick="cancel">${t("Cancel")}</button><button type="button" data-pick="use" class="primary" hidden>${t("Add project")}${icon("CornerDownLeft", 14)}</button></footer>`;
   const body = d.querySelector(".picker-body"),
     error = d.querySelector(".picker-error"),
-    source = d.querySelector("select"),
+    source = d.querySelector("#picker-location"),
     selection = d.querySelector(".picker-selection"),
     use = d.querySelector('[data-pick="use"]');
   let version = 0,
@@ -501,7 +512,7 @@ export function openProjectPicker({
   source.onchange = () => {
     if (locked) return;
     const isRemote = source.value === "remote";
-    source.previousElementSibling.outerHTML = icon(
+    source.querySelector(".choice-leading").innerHTML = icon(
       isRemote ? "SquareTerminal" : "Monitor",
     );
     if (isRemote) hosts();
@@ -511,6 +522,5 @@ export function openProjectPicker({
     }
   };
   d.showModal();
-  source.value = location;
   source.onchange();
 }

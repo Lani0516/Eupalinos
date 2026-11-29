@@ -85,9 +85,8 @@
           );
           if (update_scenario === "disable") {
             await action("preferences");
-            const mode = el('[data-pref="update_mode"]');
-            mode.value = "manual";
-            mode.dispatchEvent(new Event("change", { bubbles: true }));
+            await click('[data-pref="update_mode"]');
+            await click('#choice-list [role="option"][value="manual"]');
             await until(
               async () =>
                 (await call("state")).settings.some(
@@ -142,8 +141,18 @@
     await call("qa_capture", { name: "first-run" });
     async function choice(selector, value) {
       const input = await until(() => el(selector), "Find " + selector);
-      input.value = value;
-      input.dispatchEvent(new Event("change", { bubbles: true }));
+      const trigger = input
+        .closest(".choice-field")
+        ?.querySelector(".choice-trigger");
+      if (trigger) {
+        trigger.click();
+        await click(
+          `#choice-list [role="option"][value="${CSS.escape(value)}"]`,
+        );
+      } else {
+        input.value = value;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      }
       await delay(120);
     }
     async function chooseAgent(provider) {

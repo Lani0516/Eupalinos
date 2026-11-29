@@ -1,3 +1,4 @@
+import { choiceField } from "./choice-field.js";
 import { L, t } from "./locale.js";
 import { $, button, call, esc, icon, row } from "./common.js";
 export function fileRows(items, action, status = false, selectedPath) {
@@ -190,7 +191,17 @@ export async function fileView(s, v, tokenValid) {
   const isDiff = !(v.kind === "file" || v.kind === "remote_file");
   let scopes = "";
   if (v.kind === "diff") {
-    scopes = `<select id="diff-scope" aria-label="Diff scope">${[["branch", "Branch changes"], ["working", "Working tree"], ["staged", "Staged"], ...(v.commit ? [["commit", "Selected commit"]] : [])].map(([scope, l]) => `<option value="${scope}" ${(v.scope || "branch") === scope ? "selected" : ""}>${t(l)}</option>`).join("")}</select>`;
+    scopes = choiceField({
+      id: "diff-scope",
+      label: L("Diff scope", "差異範圍"),
+      value: v.scope || "branch",
+      items: [
+        ["branch", t("Branch changes")],
+        ["working", t("Working tree")],
+        ["staged", t("Staged")],
+        ...(v.commit ? [["commit", t("Selected commit")]] : []),
+      ],
+    });
   }
   const pages = Math.ceil((data.text || "").split("\n").length / 250);
   const page = Math.min(v.page || 0, Math.max(0, pages - 1));

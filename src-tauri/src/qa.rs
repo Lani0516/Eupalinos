@@ -32,7 +32,7 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
             };
             let (tx, rx) = std::sync::mpsc::channel();
             extern "C" {
-                fn qa_mouse_event(phase: i32, x: f64, y: f64) -> bool;
+                fn qa_mouse_event(phase: i32, x: f64, y: f64) -> i32;
             }
             app.run_on_main_thread(move || {
                 let _ = tx.send(unsafe { qa_mouse_event(phase, x, y) });
@@ -120,6 +120,9 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
                 "branch-picker",
                 "model-picker",
                 "model-presets",
+                "choice-slate",
+                "choice-light",
+                "choice-dark",
                 "workspace-close",
                 "settings-appearance",
                 "settings-shortcuts",

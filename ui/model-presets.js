@@ -1,3 +1,4 @@
+import { choiceField } from "./choice-field.js";
 import { agentLogo, esc, icon, providers, toast } from "./common.js";
 import { bindModelDrag, grip, movePreset } from "./model-order.js";
 import { L, t } from "./locale.js";
@@ -51,9 +52,14 @@ export function mountModelPresets(root, state, update) {
     paintEditor();
   }
   function selectField(key, label, values, current, format) {
-    const choices = ["", ...values];
-    if (current && !choices.includes(current)) choices.push(current);
-    return `<label>${label}<select data-option="${key}" ${choices.length <= 1 ? "disabled" : ""}>${choices.map((v) => `<option value="${esc(v)}" ${v === current ? "selected" : ""} ${v && !values.includes(v) ? "disabled" : ""}>${esc(format(v))}${v && !values.includes(v) ? " · " + L("Unavailable", "無法使用") : ""}</option>`).join("")}</select></label>`;
+    const items = ["", ...values].map((value) => [value, format(value)]);
+    if (current && !values.includes(current))
+      items.push([
+        current,
+        format(current) + " · " + L("Unavailable", "無法使用"),
+        true,
+      ]);
+    return `<label>${label}${choiceField({ option: key, label, value: current, items, disabled: items.length <= 1 })}</label>`;
   }
   function paintEditor() {
     const all = rows(),
@@ -106,6 +112,9 @@ export function mountModelPresets(root, state, update) {
   async function load(refresh = false) {
     const version = ++revision;
     const preset = rows().find((p) => p.id === selected);
+    const selectedInfo = () =>
+      preset && modelInfo(entries.get(preset.provider) || [], preset.model);
+    const previous = JSON.stringify(selectedInfo());
     const ids = new Set([provider, preset?.provider].filter(Boolean));
     await Promise.all(
       [...ids].map(async (id) => {
@@ -126,7 +135,8 @@ export function mountModelPresets(root, state, update) {
     );
     if (version === revision && root.isConnected) {
       paintCatalog();
-      paintEditor();
+      // A background refresh with identical capabilities should keep an open field anchored.
+      if (JSON.stringify(selectedInfo()) !== previous) paintEditor();
     }
   }
   async function edit(transform, focus) {

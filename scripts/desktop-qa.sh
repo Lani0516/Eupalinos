@@ -114,7 +114,7 @@ if [[ -f "$qa_dir/qa-models" ]]; then
     mv "$qa_dir/result.json" "$qa_dir/first-pass"
     launch
     quit_app
-    for shot in model-presets model-picker; do cp "$qa_dir/$shot.png" ".context/$shot.png"; done
+    for shot in model-presets model-picker choice-slate choice-light choice-dark; do cp "$qa_dir/$shot.png" ".context/$shot.png"; done
     exit 0
 fi
 for shot in local-workspace remote-project settings-general first-run composer agent-activity workspace-tools-chat workspace-tools-preview project-hosts project-folders workspace-create branch-picker workspace-close settings-appearance settings-shortcuts settings-agents settings-usage empty-chat; do

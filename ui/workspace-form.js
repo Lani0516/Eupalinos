@@ -1,18 +1,7 @@
-import {
-  button,
-  call,
-  choices,
-  esc,
-  formDialog,
-  icon,
-  modal,
-} from "./common.js";
+import { choiceField } from "./choice-field.js";
+import { button, call, esc, formDialog, icon, modal } from "./common.js";
 import { bindModelField, modelField, newChoice } from "./model-choice.js";
 import { L, t } from "./locale.js";
-
-function selector(name, label, options, selected, glyph = "") {
-  return `<span class="workspace-select">${glyph && icon(glyph, 15)}<span class="choice-caption" aria-hidden="true">${esc(options[selected])}</span>${icon("ChevronDown", 13)}<select name="${name}" aria-label="${label}">${choices(options, selected)}</select></span>`;
-}
 
 export function openWorkspaceForm({
   repos,
@@ -27,13 +16,14 @@ export function openWorkspaceForm({
   enter,
 }) {
   const attaching = attachBranch !== undefined;
-  const repoSelect = selector(
-    "repo",
-    t("Repository"),
-    Object.fromEntries(repos.map((r) => [r.id, r.name])),
-    repoId,
-    attaching ? "FolderGit2" : "",
-  );
+  const repoSelect = choiceField({
+    name: "repo",
+    label: t("Repository"),
+    value: repoId,
+    items: repos.map((r) => [r.id, r.name]),
+    leading: attaching ? "FolderGit2" : "",
+    variant: "choice-inline",
+  });
   const initial = newChoice(state.settings);
   const agentSelect = modelField(initial);
   const baseLabel = t("Start from"),
@@ -250,11 +240,7 @@ export function openWorkspaceForm({
     }
   }
   form.addEventListener("change", (e) => {
-    const s = e.target;
-    if (s.tagName !== "SELECT") return;
-    s.parentElement.querySelector(".choice-caption").textContent =
-      s.selectedOptions[0].textContent;
-    if (s === repo) loadBranches();
+    if (e.target === repo) loadBranches();
   });
   trigger.onclick = () => (picker.hidden ? openPicker() : closePicker(true));
   picker.querySelector(".ref-close").onclick = () => closePicker(true);

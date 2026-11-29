@@ -34,7 +34,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronsUpDown,
   Circle,
   CircleCheck,
   CircleDot,
@@ -126,7 +125,6 @@ const icons = {
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronsUpDown,
   Circle,
   CircleCheck,
   CircleDot,
@@ -292,14 +290,6 @@ export function formDialog(content, submit) {
   };
   d.showModal();
   return d;
-}
-export function choices(map, chosen) {
-  return Object.entries(map)
-    .map(
-      ([k, v]) =>
-        `<option value="${esc(k)}" ${chosen === k ? "selected" : ""}>${esc(v)}</option>`,
-    )
-    .join("");
 }
 export const field = (label, name, value = "", extra = "") =>
   `<label>${esc(t(label))}<input name="${esc(name)}" value="${esc(value)}" ${extra}></label>`;

@@ -602,7 +602,6 @@ button.destructive:not(:disabled):hover {
   overflow-wrap: anywhere;
 }
 .pref-control input,
-.pref-control select,
 .pref-control textarea,
 .pref-button {
   background: transparent;
@@ -615,10 +614,6 @@ button.destructive:not(:disabled):hover {
 .pref-control input,
 .pref-control textarea {
   width: clamp(145px, 20vw, 320px);
-  max-width: 100%;
-}
-.pref-control select {
-  min-width: 135px;
   max-width: 100%;
 }
 .pref-button {
@@ -1202,26 +1197,6 @@ summary:focus-visible {
 .machine-tools .icon-button {
   width: 23px;
 }
-.select-wrap {
-  position: relative;
-  display: inline-flex;
-  max-width: 100%;
-  color: var(--muted);
-}
-.pref-control .select-wrap select {
-  appearance: none;
-  -webkit-appearance: none;
-  min-height: 35px;
-  padding: 6px 32px 6px 12px;
-  min-width: 151px;
-}
-.select-wrap > svg {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
 @media (max-width: 1020px) {
   :root {
     --left: 208px;
@@ -1229,9 +1204,6 @@ summary:focus-visible {
   }
   .machine-tools .icon-button {
     width: 20px;
-  }
-  .pref-control .select-wrap select {
-    min-width: 117px;
   }
 }
 @media (max-width: 760px) {
@@ -1373,11 +1345,6 @@ summary:focus-visible {
   border-radius: 5px;
   color: var(--text);
 }
-.workspace-select .choice-caption {
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-}
 .workspace-select:hover {
   background: var(--hover);
 }
@@ -1387,13 +1354,6 @@ summary:focus-visible {
 .workspace-select svg {
   flex: none;
   color: var(--muted);
-}
-.workspace-select select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
 }
 .workspace-bar,
 .workspace-actions {
@@ -1405,7 +1365,7 @@ summary:focus-visible {
   padding: 9px 14px;
   border-color: var(--line);
 }
-.workspace-bar .workspace-select {
+.workspace-bar .choice-inline {
   font-size: 15px;
   font-weight: 550;
 }
@@ -1477,7 +1437,7 @@ summary:focus-visible {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.workspace-bar .workspace-select {
+.workspace-bar .choice-inline {
   max-width: 52%;
 }
 #base-picker {
@@ -1698,34 +1658,6 @@ summary:focus-visible {
   font-weight: 500;
   color: var(--muted);
 }
-.picker-location {
-  position: relative;
-  color: var(--text);
-}
-.picker-location select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 5px 27px 5px 30px;
-  font-weight: 550;
-  background: transparent;
-  border-color: transparent;
-}
-.picker-location:hover select {
-  background: var(--hover);
-}
-.picker-location svg {
-  pointer-events: none;
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--muted);
-}
-.picker-location svg:first-child {
-  left: 7px;
-}
-.picker-location svg:last-child {
-  right: 7px;
-}
 .picker-body {
   padding: 17px 20px 12px;
 }
@@ -1931,6 +1863,137 @@ summary:focus-visible {
   font-size: 13px;
 }
 
+/* Choice fields share the active palette with the surrounding pane, including
+   lists opened from settings or above another dialog. */
+.choice-field {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.choice-trigger {
+  display: inline-flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 31px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 9px;
+  color: var(--text);
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  text-align: left;
+}
+.choice-trigger > svg {
+  color: var(--muted);
+  margin-left: auto;
+}
+.choice-trigger:not(:disabled):hover {
+  border-color: var(--dim);
+  background: var(--hover);
+}
+.choice-trigger[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--raised);
+}
+.choice-trigger[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.choice-leading {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+.choice-caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pref-control .choice-trigger {
+  min-height: 34px;
+  font-size: 14px;
+}
+.pref-control .choice-field {
+  min-width: min(clamp(117px, 13vw, 146px), 100%);
+}
+.choice-inline .choice-trigger {
+  min-height: 28px;
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 6px;
+}
+.choice-inline .choice-trigger:hover {
+  border-color: transparent;
+}
+#choice-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bubble);
+  color: var(--text);
+  box-shadow: 0 3px 8px var(--shadow);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font: inherit;
+}
+#choice-menu[open] {
+  animation: none;
+}
+#choice-menu::backdrop {
+  background: transparent;
+}
+#choice-list {
+  display: grid;
+  gap: 2px;
+}
+#choice-list [role="option"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  color: var(--text);
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.35;
+}
+#choice-list [role="option"] span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#choice-list [aria-selected="true"] {
+  background: var(--selected);
+  font-weight: 550;
+}
+#choice-list [aria-selected="true"] svg {
+  color: var(--green);
+}
+#choice-list button:not(:disabled):hover {
+  background: var(--hover);
+}
+#choice-list button:focus-visible {
+  outline: none;
+}
+#choice-menu[data-keyboard] [role="option"]:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+:root[data-motion="on"] .choice-trigger > svg {
+  transition: transform 120ms ease-out;
+}
 /* Model choices use a separate native dialog above both the chat and workspace form. */
 .agent-logo {
   flex: none;
@@ -2175,9 +2238,9 @@ summary:focus-visible {
   color: var(--muted);
   font-size: 13px;
 }
-.preset-fields select {
-  min-width: 100px;
-  padding: 3px 6px;
+.preset-fields .choice-trigger {
+  min-width: 116px;
+  min-height: 30px;
 }
 .preset-note {
   display: block;

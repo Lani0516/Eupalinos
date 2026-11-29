@@ -1,13 +1,5 @@
-import {
-  button,
-  call,
-  choices,
-  esc,
-  formDialog,
-  icon,
-  modal,
-  toast,
-} from "./common.js";
+import { choiceField } from "./choice-field.js";
+import { button, call, esc, formDialog, icon, modal, toast } from "./common.js";
 import { L, t } from "./locale.js";
 
 function syncText(r) {
@@ -73,7 +65,7 @@ export async function openCloseWorkspace(space, repos, archive, published) {
     if (available.length > 1) {
       const choose = modal(
         L("Choose a repository for this PR", "選擇要建立 PR 的儲存庫"),
-        `<label>${t("Repository")}<select name="root">${choices(Object.fromEntries(available.map((r) => [r.id, r.name + " · " + r.branch])), available[0].id)}</select></label>`,
+        `<label>${t("Repository")}${choiceField({ name: "root", label: t("Repository"), value: available[0].id, items: available.map((r) => [r.id, r.name + " · " + r.branch]) })}</label>`,
         async ({ root }) => {
           const selected = available.find((r) => r.id === root);
           const info = await call("github_pr_preview", { root });

@@ -60,8 +60,11 @@ window.qaModels = async ({
     return { x, y };
   }
   const mouse = async (phase, pos) => {
-    if (!(await call("qa_mouse_event", { phase, ...pos })))
-      throw Error("Native pointer outside QA window");
+    await until(async () => {
+      const status = await call("qa_mouse_event", { phase, ...pos });
+      if (status < 0) throw Error("Native pointer outside QA window");
+      return status === 1;
+    }, "Waiting for the native test gesture");
     await delay(55);
   };
   async function press(s) {
@@ -105,13 +108,62 @@ window.qaModels = async ({
     await mouse("up", b);
     events.forEach((type) => document.removeEventListener(type, track, true));
   }
-  const changeSelect = async (s, v) => {
-    const field = await get(s);
-    if (![...field.options].some((o) => o.value === v && !o.disabled))
-      throw Error("Missing " + s + " " + v);
-    field.value = v;
-    field.dispatchEvent(new Event("change", { bubbles: true }));
-  };
+  const list = "#choice-list";
+  const keyOn = (node, key) =>
+    node.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+  async function changeChoice(selector, value) {
+    await press(selector);
+    await press(
+      `${list} [role="option"][value="${CSS.escape(value)}"]:not(:disabled)`,
+    );
+    await until(() => !el(list), "Choice was applied");
+  }
+  async function offered(selector) {
+    await press(selector);
+    const menu = await get(list);
+    const allowed = [
+      ...menu.querySelectorAll('[role="option"]:not(:disabled)'),
+    ].map((b) => b.value);
+    keyOn(document.activeElement, "Escape");
+    return allowed;
+  }
+  async function captureChoice(theme) {
+    await press('[data-option="effort"]');
+    const panel = await get("#choice-menu[open]");
+    const field = el('[data-option="effort"]'),
+      rect = panel.getBoundingClientRect();
+    const probe = document.createElement("span");
+    probe.style.color = "var(--bubble)";
+    panel.append(probe);
+    const followsTheme =
+      getComputedStyle(panel).backgroundColor === getComputedStyle(probe).color;
+    probe.remove();
+    assert(
+      document.documentElement.dataset.theme === theme &&
+        followsTheme &&
+        rect.left >= 0 &&
+        rect.right <= innerWidth &&
+        rect.top >= 0 &&
+        rect.bottom <= innerHeight &&
+        el('#choice-list [aria-selected="true"]').value === field.value,
+      "The " +
+        theme +
+        " list uses the active palette, fits the viewport and marks the current value",
+    );
+    await Promise.all(
+      field
+        .getAnimations({ subtree: true })
+        .map((a) => a.finished.catch(() => {})),
+    );
+    await call("qa_capture", { name: "choice-" + theme });
+    keyOn(document.activeElement, "Escape");
+    assert(
+      !panel.open && document.activeElement === field,
+      "Escape returns to the " + theme + " choice field",
+    );
+  }
   const escape = () =>
     el("#model-picker input").dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -139,10 +191,30 @@ window.qaModels = async ({
     );
     return;
   }
-  if (!el("#experience").hidden) await click('[data-x="finish"]');
-  await call("repo_add", { path: dir + "/fixture" });
+  if (!el("#experience").hidden) {
+    const language = await get('[data-pref="language"]');
+    keyOn(language, "ArrowDown");
+    await get(list);
+    keyOn(document.activeElement, "End");
+    keyOn(document.activeElement, "Enter");
+    await until(
+      () =>
+        document.documentElement.lang === "zh-Hant" &&
+        el('[data-pref="language"]').value === "zh-Hant",
+      "Guide language selection applied",
+    );
+    assert(
+      !el("select") && !el(list),
+      "Onboarding language uses the themed list and supports keyboard selection",
+    );
+    await click('[data-x="finish"]');
+  }
+  const fixture = await call("repo_add", { path: dir + "/fixture" });
+  const otherRepo = await call("repo_add", { path: dir + "/demo-library" });
   await call("setting", { key: "codex", value: dir + "/fixture-agent" });
   await action("preferences");
+  await click('[data-page="appearance"]');
+  await click('[data-choice="theme"][data-value="slate"]');
   await click('[data-page="models"]');
   await press(`[data-add-model="${astra}"]`);
   await waitSaved((a) => a.length === 1);
@@ -150,19 +222,19 @@ window.qaModels = async ({
     !el('[data-add-model="hidden-model"]'),
     "Hidden catalog entries stay out of the settings library",
   );
-  await changeSelect('[data-option="effort"]', "max");
+  await changeChoice('[data-option="effort"]', "max");
   await waitSaved((a) => a[0].effort === "max");
-  await changeSelect('[data-option="speed"]', "fast");
+  await changeChoice('[data-option="speed"]', "fast");
   await waitSaved((a) => a[0].speed === "fast");
   assert(
-    !el('[data-option="speed"] option[value="ultrafast"]'),
+    !(await offered('[data-option="speed"]')).includes("ultrafast"),
     "Astra offers only the speeds advertised for this account",
   );
   await drag(`[data-add-model="${sol}"]`, '.preset-slot[data-slot="0"]');
   await waitSaved((a) => a[0]?.model === sol && a.length === 2);
-  await changeSelect('[data-option="effort"]', "ultra");
+  await changeChoice('[data-option="effort"]', "ultra");
   await waitSaved((a) => a[0].effort === "ultra");
-  await changeSelect('[data-option="speed"]', "ultrafast");
+  await changeChoice('[data-option="speed"]', "ultrafast");
   await waitSaved((a) => a[0].speed === "ultrafast");
   assert(
     true,
@@ -176,15 +248,15 @@ window.qaModels = async ({
   await press('[data-source="claude"]');
   await press(`[data-add-model="${opus}"]`);
   await waitSaved((a) => a.length === 3);
-  await changeSelect('[data-option="effort"]', "max");
+  await changeChoice('[data-option="effort"]', "max");
   await waitSaved((a) => a[2].effort === "max");
-  await changeSelect('[data-option="speed"]', "fast");
+  await changeChoice('[data-option="speed"]', "fast");
   await waitSaved((a) => a[2].speed === "fast");
   await press('[data-add-model="claude-sonnet-5-5"]');
   await waitSaved((a) => a.length === 4);
   assert(
-    !el('[data-option="speed"] option[value="fast"]') &&
-      !el('[data-option="effort"] option[value="max"]'),
+    !(await offered('[data-option="speed"]')).includes("fast") &&
+      !(await offered('[data-option="effort"]')).includes("max"),
     "Claude choices follow per-model capabilities",
   );
   await press('[data-edit="remove"]');
@@ -192,7 +264,32 @@ window.qaModels = async ({
   await press('[data-source="codex"]');
   await press('[data-slot="0"]');
   await call("qa_capture", { name: "model-presets" });
+  await captureChoice("slate");
+  for (const theme of ["dark", "light"]) {
+    await click('[data-page="appearance"]');
+    await click(`[data-choice="theme"][data-value="${theme}"]`);
+    await click('[data-page="models"]');
+    await until(
+      () => el('[data-option="effort"]:not(:disabled)'),
+      "Load model options for theme",
+    );
+    await captureChoice(theme);
+  }
+  await click('[data-page="appearance"]');
+  await click('[data-choice="theme"][data-value="slate"]');
   await click('[data-x="back"]');
+  await click('.workspace-heading [data-action="add-project"]');
+  await changeChoice("#picker-location", "remote");
+  await until(
+    () => el("#picker-search") && el("#picker-location").value === "remote",
+    "Choose SSH location",
+  );
+  await changeChoice("#picker-location", "local");
+  assert(
+    el("#project-picker").open && el("#picker-location").value === "local",
+    "The project location list works inside its dialog",
+  );
+  await click('#project-picker [data-pick="cancel"]');
   await click('#nav [data-action="create"]');
   await until(
     () => el("#dialog[open] .model-control")?.textContent.includes("Ultrafast"),
@@ -200,6 +297,13 @@ window.qaModels = async ({
   );
   const draft = el('[name="draft"]');
   text(draft, "Draft survives model clicks");
+  await changeChoice(".workspace-bar .choice-trigger", fixture.id);
+  await until(() => !el(".base-trigger").disabled, "Load chosen repository");
+  assert(
+    new FormData(draft.form).get("repo") === fixture.id &&
+      draft.value === "Draft survives model clicks",
+    "Workspace repo choice submits the selected ID and preserves the draft",
+  );
   await press("#dialog .model-control");
   await press('#model-picker [data-page="catalog"]');
   await press(`#model-picker [data-model="${astra}"]`);
@@ -295,4 +399,44 @@ window.qaModels = async ({
     "A Claude preset creates a separate chat with its options",
   );
   await click(`[data-action="switch-chat"][data-id="${chat}"]`);
+  const state = await call("state"),
+    root = state.roots.find(
+      (r) => r.id === chats.find((c) => c.id === chat).root,
+    );
+  const path = "src/navigation.ts",
+    original = (await call("file", { root: root.id, path })).text;
+  await call("save_file", {
+    root: root.id,
+    path,
+    original,
+    text: original + "// choice fixture\n",
+  });
+  await action("refresh");
+  await click(`[data-action="diff"][data-path="${path}"]`);
+  await changeChoice("#diff-scope", "working");
+  await until(
+    () =>
+      el("#diff-scope")?.value === "working" &&
+      el("#view").textContent.includes("choice fixture"),
+    "Diff scope selection rerenders the file",
+  );
+  assert(true, "The review toolbar switches the diff scope");
+  await click(`[data-action="switch-chat"][data-id="${chat}"]`);
+  const extra = await call("root_add", {
+    repo: otherRepo.id,
+    space: root.space,
+    branch: "test/second-model-root",
+    base: "main",
+  });
+  await click(
+    `#workspaces [data-action="workspace-close"][data-id="${root.space}"]`,
+  );
+  await click(".pr-review");
+  await changeChoice("#dialog .choice-trigger", extra.root);
+  assert(
+    new FormData(el("#dialog form")).get("root") === extra.root &&
+      el("#dialog").open,
+    "The multi-repo PR form submits the chosen checkout ID",
+  );
+  await click('#dialog [data-action="dismiss"]');
 };

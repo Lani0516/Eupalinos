@@ -1,3 +1,4 @@
+import { choiceField } from "./choice-field.js";
 import { $, esc, icon, call, providers, toast } from "./common.js";
 import { checkUpdates, updateStatus } from "./updates.js";
 import { L, t } from "./locale.js";
@@ -73,17 +74,10 @@ const command = (id, label, glyph = "", extra = "") =>
 function line(title, desc, control, hint = "") {
   return `<div class="pref-row"><div class="pref-copy"><h3>${esc(title)}</h3>${desc ? `<p>${esc(desc)}</p>` : ""}${hint ? `<small>${esc(hint)}</small>` : ""}</div><div class="pref-control">${control}</div></div>`;
 }
-const opts = (pairs, value) =>
-  pairs
-    .map(
-      ([key, label]) =>
-        `<option value="${attr(key)}" ${String(value) === key ? "selected" : ""}>${esc(label)}</option>`,
-    )
-    .join("");
 const toggle = (key, value, label) =>
   `<button role="switch" aria-checked="${value}" aria-label="${attr(label)}" class="switch" data-toggle="${key}"><i></i></button>`;
-const select = (key, value, pairs, label) =>
-  `<span class="select-wrap"><select data-pref="${key}" aria-label="${attr(label)}">${opts(pairs, value)}</select>${icon("ChevronsUpDown", 13)}</span>`;
+const select = (pref, value, items, label) =>
+  choiceField({ pref, value, items, label });
 const input = (key, value, label, placeholder = "", area = false) =>
   area
     ? `<textarea data-pref="${key}" aria-label="${attr(label)}" rows="3" placeholder="${attr(placeholder)}">${esc(value || "")}</textarea>`
