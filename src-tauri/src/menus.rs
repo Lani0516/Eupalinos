@@ -10,6 +10,13 @@ pub fn install(app: &AppHandle, chinese: bool) -> tauri::Result<()> {
             &PredefinedMenuItem::about(app, Some(l("About NAC", "關於 NAC")), None)?,
             &MenuItem::with_id(
                 app,
+                "check-updates",
+                l("Check for Updates…", "檢查更新⋯"),
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(
+                app,
                 "preferences",
                 l("Settings…", "設定⋯"),
                 true,

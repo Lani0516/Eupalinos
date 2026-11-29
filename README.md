@@ -6,7 +6,11 @@
 
 ## 開啟應用程式
 
-Apple Silicon 版本會在本機的 `release/` 產生 `NAC.app` 與 `NAC-macOS-arm64.zip`。這個資料夾是打包產物，已列入 `.gitignore`。全新 clone 後，在該 checkout 依序執行 `npm ci` 和 `npm run package:mac` 即可產生兩個檔案。打包後可以從 Finder 開啟，也可以在專案根目錄執行以下命令。
+在 macOS 13 以上開啟下載的 DMG，把 **NAC** 拖進旁邊的「應用程式」資料夾，再從 Finder 開啟 NAC。公開版適用於 Apple Silicon 和 Intel Mac，下載與更新皆可免登入 GitHub。v0.3.0 使用本機 ad-hoc 簽章，首次開啟網路下載的副本時，macOS 可能會攔下。[下載最新 DMG](https://github.com/Lani0516/nac-releases/releases/latest/download/NAC-macOS-universal.dmg)
+
+**設定 → 一般 → 軟體更新** 預設為「只提醒」。NAC 會在啟動及每四小時檢查公開的正式版，發現新版時在視窗右下角提供「更新並重開」與「稍後」。選「自動更新」會預先下載，下次開啟時驗證、安裝並進入新版，也可按「立即重開」。切回「只提醒」或「手動更新」會取消排定的安裝。「手動更新」只會在點選 **NAC → 檢查更新** 或設定裡的按鈕時連線。
+
+自行建置時，`npm run package:mac` 會在 `release/` 產生本機架構的 DMG、ZIP 與 App。可以在專案根目錄執行以下命令開啟。
 
 ```sh
 open "release/NAC.app"
@@ -72,7 +76,14 @@ npm run test:desktop
 npm run package:mac
 ```
 
-`test:desktop` 會建立隔離的 macOS 測試 app、拋棄式 Git repository、固定回應的 CLI 和僅監聽 loopback 的 SSH 伺服器。測試會操作真實 WKWebView 內的按鈕，截圖與執行結果寫進 `.context/`。正式版使用本機 ad-hoc 簽章。建置產物包含單一架構的 .app 與可解壓的 ZIP。
+`test:desktop` 會建立隔離的 macOS 測試 app、拋棄式 Git repository、固定回應的 CLI 和僅監聽 loopback 的 SSH 伺服器。測試會操作真實 WKWebView 內的按鈕，截圖與執行結果寫進 `.context/`。`python3 tests/macos-update.py` 另外使用兩個測試版、一次性金鑰及本機下載站驗證更新模式、簽章檢查及離線重新開啟。
+
+### 發布 macOS 版本
+
+1. 同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 和 `src-tauri/tauri.conf.json` 的 NAC 版本號。
+2. 在發版 Mac 安裝兩個 Rust target，執行 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`。還原 NAC 原有的更新簽署金鑰和同名的 `.pub`，預設位置為 `~/.tauri/nac.key`，也可用 `TAURI_SIGNING_PRIVATE_KEY` 指定檔案路徑。私鑰請保留離線備份，已安裝的 App 會用內建公鑰驗證後續版本。
+3. 執行 `npm ci` 和 `npm run release:mac`。簽章、安裝檔與更新清單會寫入 `release/v<版本號>/`。如具備 Apple Developer ID，可在發版環境設定 `APPLE_SIGNING_IDENTITY` 與 Apple 公證憑證。[Tauri 的 macOS 簽署說明](https://v2.tauri.app/distribute/sign/macos/)
+4. 在獨立的公開下載庫 `Lani0516/nac-releases` 建立與版本號相符的正式 Release，附上 `NAC-macOS-universal.dmg`、`NAC.app.tar.gz`、`NAC.app.tar.gz.sig`、`latest.json` 並設為 Latest。原始碼在私人開發庫維護。
 
 ## 專案配置
 

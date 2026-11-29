@@ -1,6 +1,6 @@
 {
   "name": "not-another-conductor",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "test": "npm run ui && node --test tests/*.test.mjs && cargo test --manifest-path src-tauri/Cargo.toml",
     "test:desktop": "bash scripts/desktop-qa.sh",
     "package:mac": "bash scripts/package-macos.sh",
+    "release:mac": "bash scripts/package-macos.sh --release",
     "fmt": "prettier --write ui scripts/*.mjs tests/*.mjs tests/*.js && cargo fmt --manifest-path src-tauri/Cargo.toml",
     "fmt:check": "prettier --check ui scripts/*.mjs tests/*.mjs tests/*.js && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check"
   },
