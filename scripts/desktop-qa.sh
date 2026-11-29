@@ -63,7 +63,7 @@ printf '#!/bin/sh\nexit 99\n' > "$qa_dir/fixture-bin/brew"
 chmod 700 "$qa_dir/fixture-bin/brew"
 git -C "$qa_dir/fixture" remote add origin https://github.com/other-owner/fixture.git
 # A separate bundle name and ID isolate both SQLite and the WKWebView data store.
-npx --no-install tauri build --bundles app --features desktop-qa --config '{"identifier":"dev.nac.qa","productName":"NAC QA"}'
+npx --no-install tauri build --bundles app --features desktop-qa --config '{"identifier":"dev.nac.qa","productName":"NAC QA","plugins":{"updater":{"endpoints":[]}}}'
 qa_app="$PWD/src-tauri/target/release/bundle/macos/NAC QA.app"
 qa_pid=""
 finish(){

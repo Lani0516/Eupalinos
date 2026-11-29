@@ -32,7 +32,59 @@
     results.push(n);
   };
   try {
-    const { dir, again, remote_restart } = await call("qa_context");
+    const { dir, again, remote_restart, update_scenario, version } =
+      await call("qa_context");
+    if (update_scenario) {
+      const notice = el("#update-notice");
+      if (version.endsWith("-qa.1") && update_scenario !== "manual-idle") {
+        if (
+          update_scenario === "manual-install" ||
+          update_scenario === "bad-signature"
+        ) {
+          await action("preferences");
+          await click('[data-x="check-updates"]');
+        }
+        await until(
+          () => !notice.hidden && !el("[data-update-install]").disabled,
+          "Update notice",
+        );
+        if (update_scenario === "notify") {
+          await call("qa_capture", { name: "update-available" });
+          await click("[data-update-later]");
+          assert(notice.hidden, "Later dismisses the update notice");
+        } else if (
+          update_scenario === "manual-install" ||
+          update_scenario === "bad-signature"
+        ) {
+          await click("[data-update-install]");
+          if (update_scenario === "manual-install") return;
+          await until(
+            () => el("#toast").textContent.includes("未完成"),
+            "Invalid signature is reported",
+          );
+        } else {
+          await until(
+            () => el("[data-update-install]").textContent === "立即重開",
+            "Automatic update staged",
+          );
+          if (update_scenario === "disable") {
+            await action("preferences");
+            const mode = el('[data-pref="update_mode"]');
+            mode.value = "manual";
+            mode.dispatchEvent(new Event("change", { bubbles: true }));
+            await until(
+              async () =>
+                (await call("state")).settings.some(
+                  (s) => s.key === "update_mode" && s.value === "manual",
+                ),
+              "Manual preference persisted",
+            );
+          }
+        }
+      }
+      await call("qa_done", { ok: true, update_scenario, version, results });
+      return;
+    }
     if (remote_restart) {
       await until(
         () => el('[data-action="remote-dir"][data-path="src"]'),

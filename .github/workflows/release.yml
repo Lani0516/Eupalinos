@@ -1,0 +1,116 @@
+name: Release macOS
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      merge_sha:
+        description: Full SHA of a PR already merged into main (defaults to the selected main commit)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: nac-macos-release
+  queue: max
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      sha: ${{ steps.plan.outputs.sha }}
+      build: ${{ steps.plan.outputs.build }}
+      package: ${{ steps.plan.outputs.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Identify the merged PR and its patch version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ inputs.merge_sha || github.sha }}
+        run: node scripts/ci-release.mjs
+
+  package:
+    needs: plan
+    if: needs.plan.outputs.package == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      NAC_RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      NAC_RELEASE_BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install the macOS toolchain
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup override set 1.95.0
+          npm ci --no-audit --no-fund
+      - name: Test the merged source
+        run: |
+          npm run fmt:check
+          npm test
+      - name: Build and sign the universal release
+        env:
+          SIGNING_KEY: ${{ secrets.NAC_UPDATE_SIGNING_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          umask 077
+          keys=$(mktemp -d "$RUNNER_TEMP/nac-sign.XXXXXX")
+          trap 'rm -f "$keys/nac.key" "$keys/nac.key.pub" "$keys/probe" "$keys/probe.sig"; rmdir "$keys"' EXIT
+          export TAURI_SIGNING_PRIVATE_KEY="$keys/nac.key"
+          printf '%s' "$SIGNING_KEY" | tr -d '\r\n' > "$TAURI_SIGNING_PRIVATE_KEY"
+          unset SIGNING_KEY
+          node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey" > "$TAURI_SIGNING_PRIVATE_KEY.pub"
+          printf 'NAC release signer check\n' > "$keys/probe"
+          env -u TAURI_SIGNING_PRIVATE_KEY node_modules/.bin/tauri signer sign \
+            --private-key-path "$TAURI_SIGNING_PRIVATE_KEY" --app-version "$NAC_RELEASE_VERSION" "$keys/probe" >/dev/null
+          umask 022
+          npm run release:mac
+          hdiutil verify "release/v$NAC_RELEASE_VERSION/NAC-macOS-universal.dmg"
+      - name: Check out the separate public download repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Lani0516/nac-releases
+          ref: main
+          path: .handoff
+          ssh-key: ${{ secrets.NAC_RELEASE_DEPLOY_KEY }}
+      - name: Hand off the four release assets
+        run: bash scripts/handoff-release.sh .handoff "release/v$NAC_RELEASE_VERSION"
+
+  confirm:
+    needs: [plan, package]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.version != '' && (needs.package.result == 'success' || needs.package.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - name: Confirm anonymous access to the published build
+        run: |
+          url="https://github.com/Lani0516/nac-releases/releases/download/v$VERSION/latest.json"
+          for attempt in {1..60}; do
+            if curl -q -fsSL --max-time 12 "$url" -o "$RUNNER_TEMP/latest.json"; then
+              jq -e --arg v "$VERSION" --arg b "$BUILD" '.version == $v and .build == $b' "$RUNNER_TEMP/latest.json"
+              echo "Published [NAC v$VERSION](https://github.com/Lani0516/nac-releases/releases/tag/v$VERSION)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 8
+          done
+          echo 'Public release not confirmed. Check the Publish NAC workflow in nac-releases.' >&2
+          exit 1

@@ -66,6 +66,7 @@ pub fn init(dir: &Path) -> Result<()> {
     CREATE INDEX IF NOT EXISTS msg_chat ON messages(chat,seq);
     CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),kind TEXT NOT NULL,path TEXT DEFAULT '',line INTEGER DEFAULT 0,body TEXT NOT NULL,done INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS pending_update(id INTEGER PRIMARY KEY CHECK(id=1),manifest TEXT NOT NULL,package BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS github_owners(login TEXT PRIMARY KEY COLLATE NOCASE,avatar TEXT NOT NULL,checked INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS repo_prefs(repo TEXT REFERENCES repos(id),key TEXT,value TEXT NOT NULL,PRIMARY KEY(repo,key));
     CREATE TABLE IF NOT EXISTS turn_usage(id INTEGER PRIMARY KEY,chat TEXT REFERENCES chats(id),provider TEXT,input INTEGER,output INTEGER,cost REAL,context_used INTEGER,context_max INTEGER,created INTEGER DEFAULT(unixepoch()));
@@ -288,6 +289,7 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
                 "send_key",
                 "followup",
                 "notifications",
+                "update_mode",
                 "sound",
                 "manual_order",
                 "space_order",
@@ -320,7 +322,18 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
             {
                 return Err("Unknown setting".into());
             }
-            db.execute("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![k,v["value"].as_str().unwrap_or("")]).map_err(err)?;
+            let value = v["value"].as_str().unwrap_or("");
+            let tx = db.unchecked_transaction().map_err(err)?;
+            if k == "update_mode" {
+                if !["notify", "auto", "manual"].contains(&value) {
+                    return Err("Unknown update mode".into());
+                }
+                if value != "auto" {
+                    tx.execute("DELETE FROM pending_update", []).map_err(err)?;
+                }
+            }
+            tx.execute("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![k,value]).map_err(err)?;
+            tx.commit().map_err(err)?;
             Ok(Value::Null)
         }
         "notes" => rows(

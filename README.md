@@ -6,7 +6,11 @@
 
 ## 開啟應用程式
 
-Apple Silicon 版本會在本機的 `release/` 產生 `NAC.app` 與 `NAC-macOS-arm64.zip`。這個資料夾是打包產物，已列入 `.gitignore`。全新 clone 後，在該 checkout 依序執行 `npm ci` 和 `npm run package:mac` 即可產生兩個檔案。打包後可以從 Finder 開啟，也可以在專案根目錄執行以下命令。
+在 macOS 13 以上開啟下載的 DMG，把 **NAC** 拖進旁邊的「應用程式」資料夾，再從 Finder 開啟 NAC。公開版適用於 Apple Silicon 和 Intel Mac，下載與更新皆可免登入 GitHub。v0.3.0 使用本機 ad-hoc 簽章，首次開啟網路下載的副本時，macOS 可能會攔下。[下載最新 DMG](https://github.com/Lani0516/nac-releases/releases/latest/download/NAC-macOS-universal.dmg)
+
+**設定 → 一般 → 軟體更新** 預設為「只提醒」。NAC 會在啟動及每四小時檢查公開的正式版，發現新版時在視窗右下角提供「更新並重開」與「稍後」。選「自動更新」會預先下載，下次開啟時驗證、安裝並進入新版，也可按「立即重開」。切回「只提醒」或「手動更新」會取消排定的安裝。「手動更新」只會在點選 **NAC → 檢查更新** 或設定裡的按鈕時連線。
+
+自行建置時，`npm run package:mac` 會在 `release/` 產生本機架構的 DMG、ZIP 與 App。可以在專案根目錄執行以下命令開啟。
 
 ```sh
 open "release/NAC.app"
@@ -73,7 +77,17 @@ npm run test:desktop
 npm run package:mac
 ```
 
-`test:desktop` 會建立隔離的 macOS 測試 app、拋棄式 Git repository、固定回應的 CLI 和僅監聽 loopback 的 SSH 伺服器。測試會操作真實 WKWebView 內的按鈕，截圖與執行結果寫進 `.context/`。正式版使用本機 ad-hoc 簽章。建置產物包含單一架構的 .app 與可解壓的 ZIP。
+`test:desktop` 會建立隔離的 macOS 測試 app、拋棄式 Git repository、固定回應的 CLI 和僅監聽 loopback 的 SSH 伺服器。測試會操作真實 WKWebView 內的按鈕，截圖與執行結果寫進 `.context/`。`python3 tests/macos-update.py` 另外使用兩個測試版、一次性金鑰及本機下載站驗證更新模式、簽章檢查及離線重新開啟。
+
+### 發布 macOS 版本
+
+合併 PR 到私人 `main` 後，GitHub Actions 的 **Release macOS** 會測試該次合併的程式碼，再用 GitHub 提供的 Mac 建置、簽署 Universal App。每個合併的 PR 增加一個 patch 版號，例如 `0.3.0 → 0.3.1`。同一份合併重跑會得到同一個版號。直接推送的普通 commit 會略過。
+
+工作流程以 `tauri.conf.json` 的版號為系列起點，沿 `main` 的第一父系歷史計算私有標籤 `nac-ci-base-v<起始版號>` 之後合併的 PR 數。發版時將實際版號寫入 App、簽章和 `latest.json`。重試時可從 **Actions → Release macOS → Run workflow** 指定該 PR 的合併 SHA。開始新的 minor 或 major 系列時，同步調整來源版號及對應的起點標籤。
+
+私人庫的 `NAC_UPDATE_SIGNING_KEY` 是用戶端公鑰對應的簽署金鑰。`NAC_RELEASE_DEPLOY_KEY` 只能推送至公開下載庫。私人工作流程從獨立的公開 checkout 建立暫存分支，傳送 DMG、更新包、簽章與清單。公開庫的 **Publish NAC** 驗證簽章、版本及四個附件的 SHA-256 後發布，接著移除暫存分支。補發較早版本時會保留較新的 Latest。[公開發行紀錄](https://github.com/Lani0516/nac-releases/releases)
+
+本機建置使用 `npm ci` 和 `npm run release:mac`，可用 `NAC_RELEASE_VERSION` 指定打包版號。需安裝 `aarch64-apple-darwin`、`x86_64-apple-darwin` 兩個 Rust target，並備妥 `~/.tauri/nac.key` 與同名 `.pub`。私鑰請保留離線備份。
 
 ## 專案配置
 

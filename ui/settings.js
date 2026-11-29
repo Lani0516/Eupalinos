@@ -1,4 +1,5 @@
 import { $, esc, icon, call, providers, toast } from "./common.js";
+import { checkUpdates, updateStatus } from "./updates.js";
 import { L, t } from "./locale.js";
 import { open as choosePath } from "@tauri-apps/plugin-dialog";
 import { shortcuts, filterShortcuts, usageSummary } from "./settings-lists.js";
@@ -231,6 +232,30 @@ export function createSettings(ctx) {
             L(
               "Notify me when a chat finishes while this window is in the background.",
               "視窗在背景時，於聊天回合結束後通知我。",
+            ),
+          ) +
+          form(
+            "update_mode",
+            L("Software updates", "軟體更新"),
+            L(
+              "Automatic updates download in the background and apply the next time you open NAC.",
+              "自動更新會在背景下載，等你下次開啟 NAC 時套用。",
+            ),
+            "notify",
+            [
+              ["notify", L("Notify me", "只提醒")],
+              ["auto", L("Automatic", "自動更新")],
+              ["manual", L("Manual", "手動更新")],
+            ],
+          ) +
+          line(
+            L("NAC version", "NAC 版本"),
+            updateStatus().message || "NAC",
+            command(
+              "check-updates",
+              L("Check for updates", "檢查更新"),
+              "RefreshCw",
+              updateStatus().disabled ? "disabled" : "",
             ),
           ) +
           line(
@@ -1004,6 +1029,10 @@ export function createSettings(ctx) {
         if ($("#right-pane").inert) await act("right");
         await act("panel", { dataset: { id: "checks" } });
         $("#inspect-tabs [data-id=checks]")?.focus();
+        return;
+      }
+      if (x === "check-updates") {
+        await checkUpdates();
         return;
       }
       if (x === "back" || x === "finish") {
