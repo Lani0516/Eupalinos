@@ -1,0 +1,23 @@
+name: Check macOS release packaging
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/check-macos-package.yml
+      - scripts/check-macos-architectures.sh
+      - scripts/package-macos.sh
+      - tests/macos-architectures.sh
+
+permissions:
+  contents: read
+
+jobs:
+  architectures:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify universal and single-slice Mach-O executables
+        run: bash tests/macos-architectures.sh
