@@ -22,6 +22,7 @@ import {
   setUpdateMode,
   startUpdates,
 } from "./updates.js";
+import { renderThread, runningClock, syncClock } from "./transcript.js";
 import { animatePaneIn, setMotion } from "./motion.js";
 import { identity, refreshIdentity, observeIdentity } from "./identity.js";
 import {
@@ -72,6 +73,8 @@ const state = {
   plan: false,
   fileQuery: "",
   history: [],
+  historyChat: null,
+  historyFrom: null,
   older: false,
 };
 const S = state;
@@ -306,7 +309,10 @@ async function chatView(token) {
   const oldView = $("#view"),
     nearEnd =
       oldView.scrollHeight - oldView.scrollTop - oldView.clientHeight < 65;
-  const entries = await call("history", { chat });
+  const { entries, older } = await call("transcript", {
+    chat,
+    from: S.historyChat === chat ? S.historyFrom : null,
+  });
   if (
     token !== renderToken ||
     request !== chatToken ||
@@ -315,15 +321,19 @@ async function chatView(token) {
   )
     return;
   queryUsage(chat).catch(toast);
+  if (S.historyChat !== chat) S.historyFrom = null;
+  S.historyChat = chat;
   S.history = entries;
-  S.older = entries.length === 80;
+  S.older = older;
   await displayChat(token, nearEnd);
 }
 async function displayChat(token, scroll = true) {
   const view = $("#view");
   if (!S.history.length) {
-    if (S.namingPrompts.has(S.chat.id)) {
-      view.innerHTML = `<article class="thread"><div class="message user">${esc(S.namingPrompts.get(S.chat.id))}</div><div class="message system naming-status" role="status">${L("Naming workspace…", "正在為工作區命名⋯")}</div></article>`;
+    const naming = S.namingPrompts.get(S.chat.id);
+    if (naming) {
+      view.innerHTML = `<article class="thread"><div class="message user">${esc(naming.prompt)}</div><div class="message system naming-status" role="status">${L("Naming workspace…", "正在為工作區命名⋯")}</div>${runningClock(naming.start)}</article>`;
+      syncClock();
       return;
     }
     view.innerHTML = `<div class="chat-empty">${logo()}<h1>${esc(S.space.name)}</h1><p class="chat-scope">${icon("GitBranch", 13)}${esc(S.root.branch)}<span>·</span>${esc(nameOf(S.chat.provider))}</p>${S.space.archived ? "" : `<div class="chat-starters"><button type="button" data-action="draft-intro">${icon("BookOpen", 15)}${L("Explain this project", "認識這個專案")}</button><button type="button" data-action="attach">${icon("File", 15)}${t("Reference a file")}</button></div>`}</div>`;
@@ -331,28 +341,17 @@ async function displayChat(token, scroll = true) {
   }
   const { markdown } = await import("./markdown.js");
   if (token !== renderToken || S.screen !== "chat") return;
-  const blocks = [];
-  let tools = [];
-  const flush = () => {
-    if (tools.length) {
-      blocks.push(
-        `<div class="message tool"><details ${S.settings.tools_open === "on" ? "open" : ""}><summary>${tools.length} ${L(tools.length === 1 ? "tool call" : "tool calls", "次工具呼叫")}</summary><pre>${esc(tools.join("\n"))}</pre></details></div>`,
-      );
-      tools = [];
-    }
-  };
-  for (const m of S.history) {
-    if (m.role === "tool") {
-      tools.push(m.body);
-      continue;
-    }
-    flush();
-    blocks.push(
-      `<div class="message ${esc(m.role)}">${m.role === "assistant" ? markdown(S.settings.strip_praise === "on" ? m.body.replace(/^you[’']re absolutely right[!.]?\s*/i, "") : m.body) : esc(m.body)}</div>`,
-    );
-  }
-  flush();
-  view.innerHTML = `<article class="thread">${S.older ? `<button class="compact" data-action="older">${t("Earlier messages")}</button>` : ""}${blocks.join("")}${S.active.includes(S.chat.id) ? `<div class="message system">${t("Working…")}</div>` : ""}</article>`;
+  renderThread(view, S.history, {
+    active: S.active.includes(S.chat.id),
+    expand: S.settings.tools_open === "on",
+    older: S.older,
+    markdown: (body) =>
+      markdown(
+        S.settings.strip_praise === "on"
+          ? body.replace(/^you[’']re absolutely right[!.]?\s*/i, "")
+          : body,
+      ),
+  });
   if (scroll) view.scrollTop = view.scrollHeight;
 }
 async function refreshGit() {
@@ -829,7 +828,8 @@ async function startTurn(
     (r) => r.id === S.chats.find((c) => c.id === job.chat)?.root,
   )?.naming,
 ) {
-  if (naming) S.namingPrompts.set(job.chat, job.prompt);
+  if (naming)
+    S.namingPrompts.set(job.chat, { prompt: job.prompt, start: Date.now() });
   const request = call("send", job);
   starting.set(job.chat, request);
   try {
@@ -1283,14 +1283,22 @@ async function act(a, el) {
       return render();
     case "older": {
       const cid = S.chat.id,
+        before = S.history[0].seq,
         old = $("#view").scrollHeight;
-      const added = await call("history", {
+      const { entries: added, older } = await call("transcript", {
         chat: cid,
-        before: S.history[0].seq,
+        before,
       });
-      if (S.chat?.id !== cid) return;
+      if (
+        S.chat?.id !== cid ||
+        S.screen !== "chat" ||
+        S.history[0]?.seq !== before
+      )
+        return;
+      ++chatToken;
       S.history.unshift(...added);
-      S.older = added.length === 80;
+      S.historyFrom = S.history[0].seq;
+      S.older = older;
       await displayChat(renderToken, false);
       $("#view").scrollTop = $("#view").scrollHeight - old;
       return;

@@ -35,6 +35,8 @@ import {
   Circle,
   CircleCheck,
   CircleDot,
+  CircleAlert,
+  Clock3,
   CircleHelp,
   CodeXml,
   Command,
@@ -46,6 +48,8 @@ import {
   File,
   FileCode2,
   FileDiff,
+  FileText,
+  FilePenLine,
   Files,
   Folder,
   FolderGit2,
@@ -83,6 +87,7 @@ import {
   Terminal,
   Undo2,
   Unplug,
+  Wrench,
   X,
 } from "lucide";
 const icons = {
@@ -119,6 +124,8 @@ const icons = {
   Circle,
   CircleCheck,
   CircleDot,
+  CircleAlert,
+  Clock3,
   CircleHelp,
   CodeXml,
   Command,
@@ -130,6 +137,8 @@ const icons = {
   File,
   FileCode2,
   FileDiff,
+  FileText,
+  FilePenLine,
   Files,
   Folder,
   FolderGit2,
@@ -167,6 +176,7 @@ const icons = {
   Terminal,
   Undo2,
   Unplug,
+  Wrench,
   X,
 };
 const glyphs = new Map();

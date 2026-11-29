@@ -1,7 +1,8 @@
-use super::{cli_args, error_tail, parse, protocol_lines, valid_session, write_prompt, Jobs};
+use super::activity::Event;
+use super::{cli_args, error_tail, protocol, valid_session, write_prompt, Jobs};
 use crate::db::{err, Result};
 use serde_json::Value;
-use std::{collections::HashSet, process::Command, thread};
+use std::{process::Command, thread};
 
 pub(super) fn run(
     mut cmd: Command,
@@ -20,24 +21,21 @@ pub(super) fn run(
     let mut session = None;
     let mut answer = String::new();
     let mut failure = None;
-    let mut seen = HashSet::new();
-    protocol_lines(child.stdout.take().unwrap(), |v| {
-        crate::preferences::record_usage(db, chat, provider, &v);
-        let e = parse(provider, &v, &mut seen);
+    protocol::events(child.stdout.take().unwrap(), provider, db, chat, |e| {
         if let Some(id) = e.session.filter(|s| valid_session(s)) {
             session = Some(id);
         }
-        for (role, text) in e.messages {
-            if role == "assistant" && answer.len() + text.len() <= 16384 {
-                answer.push_str(&text);
-            }
-            if role == "error" {
-                failure = Some(text);
-            }
-        }
-        if answer.is_empty() && v["type"] == "result" && v["is_error"] != true {
-            if let Some(text) = v["result"].as_str().filter(|s| s.len() <= 16384) {
-                answer.push_str(text);
+        for event in e.events {
+            match event {
+                Event::Message("assistant", text) if answer.len() + text.len() <= 16384 => {
+                    answer.push_str(&text)
+                }
+                Event::Message("final", text) if text.len() <= 16384 => answer = text,
+                Event::Message("result", text) if answer.is_empty() && text.len() <= 16384 => {
+                    answer = text
+                }
+                Event::Message("error", text) => failure = Some(text),
+                _ => (),
             }
         }
     });

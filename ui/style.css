@@ -607,9 +607,188 @@ kbd,
 .message.error {
   color: var(--red);
 }
-.message details {
-  margin: 5px 0;
+.thread .run-activity {
+  margin-block: 0 20px;
+  font-size: 14px;
+  color: var(--muted);
 }
+.activity-history > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  width: fit-content;
+  max-width: 100%;
+  line-height: 1.55;
+  padding: 3px 0;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 3px;
+}
+.activity-history > summary::-webkit-details-marker {
+  display: none;
+}
+.activity-history > summary:hover,
+.activity-history > summary:focus-visible {
+  color: var(--text);
+}
+.activity-history > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.activity-glyphs,
+.activity-chevron,
+.run-duration,
+.run-clock {
+  display: inline-flex;
+  align-items: center;
+}
+.activity-glyphs {
+  gap: 4px;
+  color: var(--dim);
+}
+.activity-glyphs:empty {
+  display: none;
+}
+.activity-chevron {
+  color: var(--dim);
+}
+.activity-history[open] .activity-chevron {
+  transform: rotate(90deg);
+}
+.activity-rail {
+  margin: 5px 0 0 7px;
+  padding: 4px 0 4px 15px;
+  border-left: 1px solid var(--line);
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.activity-history[open] + .activity-preview {
+  display: none;
+}
+.activity-note {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.activity-tool {
+  min-width: 0;
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  line-height: 1.5;
+}
+.tool-glyph {
+  align-self: flex-start;
+  margin-top: 2px;
+  color: var(--dim);
+}
+.tool-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tool-detail {
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--muted);
+  font:
+    12px/1.55 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.message .activity-tool > .tool-detail {
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.tool-detail > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.activity-preview .tool-detail > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-tool:has(.tool-detail) .tool-name {
+  flex: none;
+  max-width: 55%;
+}
+.file-extension {
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  flex: none;
+}
+.tool-state {
+  flex: none;
+  font-size: 11px;
+  color: var(--dim);
+}
+.activity-tool.current .tool-glyph {
+  color: var(--accent);
+}
+.activity-tool.failed :is(.tool-glyph, .tool-state) {
+  color: var(--red);
+}
+.run-duration,
+.run-clock {
+  gap: 7px;
+  color: var(--muted);
+  font:
+    12px/1.6 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  font-variant-numeric: tabular-nums;
+}
+.run-duration {
+  margin-inline-start: 4px;
+}
+.run-clock {
+  display: flex;
+  width: fit-content;
+  margin-bottom: 18px;
+}
+.run-activity .run-clock {
+  margin: 12px 0 0;
+}
+.run-time-only {
+  margin: 0 0 10px;
+}
+.run-time-only .run-duration {
+  margin: 0;
+}
+.run-spinner {
+  fill: currentColor;
+  color: var(--accent);
+}
+.run-spinner circle {
+  opacity: 0.55;
+}
+.run-spinner circle:first-child {
+  opacity: 1;
+}
+:root[data-motion="on"] .run-spinner circle {
+  animation: run-dot 1.2s linear infinite;
+  animation-delay: calc((var(--dot) - 8) * 150ms + var(--phase));
+}
+@keyframes run-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  62%,
+  85% {
+    opacity: 0.2;
+  }
+}
+
 .message pre,
 .file-code {
   font:
