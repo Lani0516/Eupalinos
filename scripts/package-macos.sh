@@ -2,6 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+if [[ ${1:-} == --release ]]; then version=${NAC_RELEASE_VERSION:-$version}; fi
+if [[ ! $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo 'Expected a major.minor.patch release version.' >&2
+    exit 1
+fi
 app="NAC.app"
 target_root=$(cargo metadata --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml | node -p "JSON.parse(require('fs').readFileSync(0)).target_directory")
 arch=$(uname -m)
@@ -16,7 +21,7 @@ if [[ ${1:-} == --release ]]; then
         echo 'Supply the NAC release signing key file and its matching .pub file.' >&2
         exit 1
     fi
-    args+=(--target universal-apple-darwin --config '{"bundle":{"createUpdaterArtifacts":true}}')
+    args+=(--target universal-apple-darwin --config "{\"version\":\"$version\",\"bundle\":{\"createUpdaterArtifacts\":true}}")
 fi
 node_modules/.bin/tauri build "${args[@]}"
 bundles="$target_root/release/bundle"
@@ -30,7 +35,7 @@ if [[ $arch == universal ]]; then
     mkdir -p "$out"
     cp "$bundles/dmg/NAC_${version}_universal.dmg" "$out/NAC-macOS-universal.dmg"
     cp "$bundles/macos/NAC.app.tar.gz" "$bundles/macos/NAC.app.tar.gz.sig" "$out/"
-    node scripts/release-manifest.mjs "$out"
+    node scripts/release-manifest.mjs "$out" "$version"
     echo "Public release assets: $out"
 else
     ditto "$bundle" "release/$app"

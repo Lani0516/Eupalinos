@@ -80,10 +80,13 @@ npm run package:mac
 
 ### 發布 macOS 版本
 
-1. 同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 和 `src-tauri/tauri.conf.json` 的 NAC 版本號。
-2. 在發版 Mac 安裝兩個 Rust target，執行 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`。還原 NAC 原有的更新簽署金鑰和同名的 `.pub`，預設位置為 `~/.tauri/nac.key`，也可用 `TAURI_SIGNING_PRIVATE_KEY` 指定檔案路徑。私鑰請保留離線備份，已安裝的 App 會用內建公鑰驗證後續版本。
-3. 執行 `npm ci` 和 `npm run release:mac`。簽章、安裝檔與更新清單會寫入 `release/v<版本號>/`。如具備 Apple Developer ID，可在發版環境設定 `APPLE_SIGNING_IDENTITY` 與 Apple 公證憑證。[Tauri 的 macOS 簽署說明](https://v2.tauri.app/distribute/sign/macos/)
-4. 在獨立的公開下載庫 `Lani0516/nac-releases` 建立與版本號相符的正式 Release，附上 `NAC-macOS-universal.dmg`、`NAC.app.tar.gz`、`NAC.app.tar.gz.sig`、`latest.json` 並設為 Latest。原始碼在私人開發庫維護。
+合併 PR 到私人 `main` 後，GitHub Actions 的 **Release macOS** 會測試該次合併的程式碼，再用 GitHub 提供的 Mac 建置、簽署 Universal App。每個合併的 PR 增加一個 patch 版號，例如 `0.3.0 → 0.3.1`。同一份合併重跑會得到同一個版號。直接推送的普通 commit 會略過。
+
+工作流程以 `tauri.conf.json` 的版號為系列起點，沿 `main` 的第一父系歷史計算私有標籤 `nac-ci-base-v<起始版號>` 之後合併的 PR 數。發版時將實際版號寫入 App、簽章和 `latest.json`。重試時可從 **Actions → Release macOS → Run workflow** 指定該 PR 的合併 SHA。開始新的 minor 或 major 系列時，同步調整來源版號及對應的起點標籤。
+
+私人庫的 `NAC_UPDATE_SIGNING_KEY` 是用戶端公鑰對應的簽署金鑰。`NAC_RELEASE_DEPLOY_KEY` 只能推送至公開下載庫。私人工作流程從獨立的公開 checkout 建立暫存分支，傳送 DMG、更新包、簽章與清單。公開庫的 **Publish NAC** 驗證簽章、版本及四個附件的 SHA-256 後發布，接著移除暫存分支。補發較早版本時會保留較新的 Latest。[公開發行紀錄](https://github.com/Lani0516/nac-releases/releases)
+
+本機建置使用 `npm ci` 和 `npm run release:mac`，可用 `NAC_RELEASE_VERSION` 指定打包版號。需安裝 `aarch64-apple-darwin`、`x86_64-apple-darwin` 兩個 Rust target，並備妥 `~/.tauri/nac.key` 與同名 `.pub`。私鑰請保留離線備份。
 
 ## 專案配置
 
