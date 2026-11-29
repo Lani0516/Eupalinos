@@ -15,6 +15,8 @@ git -C "$qa_dir/fixture" config commit.gpgsign false
 git -C "$qa_dir/fixture" config core.hooksPath /dev/null
 mkdir -p "$qa_dir/fixture/src"
 echo 'export const activeWorkspace = "first";' > "$qa_dir/fixture/src/navigation.ts"
+echo 'export const preview = true;' > "$qa_dir/fixture/src/main.js"
+printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>' > "$qa_dir/fixture/src/preview.svg"
 cp tests/serve-workspace-preview.py "$qa_dir/fixture/"
 cat > "$qa_dir/fixture/workspace-preview.html" <<'HTML'
 <!doctype html><meta charset="utf-8"><title>NAC workspace test</title>

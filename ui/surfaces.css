@@ -1,6 +1,6 @@
 :root {
   --left: 250px;
-  --right: 310px;
+  --right: clamp(310px, 31vw, 480px);
   font-size: 15px;
   --selected: var(--raised);
 }
@@ -27,7 +27,7 @@
   --selected: #e1e6da;
 }
 #chrome,
-#tabs,
+#workspace-titlebar,
 #githead {
   height: 43px;
 }
@@ -376,8 +376,7 @@ button.destructive:not(:disabled):hover {
   }
 }
 #inspect-tabs .pane-tab,
-.tab,
-.tab-context {
+.tab {
   font-size: 13px;
 }
 .inspect-line {

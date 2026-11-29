@@ -22,6 +22,37 @@
     e.value = t;
     e.dispatchEvent(new Event("input", { bubbles: true }));
   };
+  const focusWindow = async () => {
+    if (!document.hasFocus()) {
+      await call("qa_focus");
+      await until(
+        () => document.hasFocus(),
+        "Focus the QA window for keyboard input",
+      );
+    }
+  };
+  const enterTerminalLine = async (input, line) => {
+    await focusWindow();
+    const clipboard = new DataTransfer();
+    clipboard.setData("text/plain", line);
+    input.focus();
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: clipboard,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 13,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  };
   const results = [];
   const uiFailures = [];
   const checkUI = (ok, name) => {
@@ -233,7 +264,10 @@
     const sidebarToggleClearsLights = (selector) =>
       el(selector).getBoundingClientRect().left * 0.7 >= lightsRight + 4;
     assert(
-      sidebarToggleClearsLights('#chrome [data-action="left"]'),
+      await until(
+        () => sidebarToggleClearsLights('#chrome [data-action="left"]'),
+        "Apply the window-control gutter after native zoom",
+      ),
       "Sidebar toggle clears native controls at minimum zoom",
     );
     await click('#chrome [data-action="left"]');
@@ -932,12 +966,92 @@
       el(".send").disabled && !el("#chat-status").textContent.trim(),
       "An empty chat keeps sending disabled and unreported metrics out of the composer",
     );
+    const srcFolder = '#file-results [data-action="dir"][data-path="src"]';
+    const activeTerminalTab = () => el('#dockhead [data-action="term-tab"].on');
+    await until(
+      () => el(srcFolder) && el("#dock-mount .xterm") && activeTerminalTab(),
+      "Open the workspace file tree and shell",
+    );
+    const firstShell = activeTerminalTab().dataset.id;
+    const folderBounds = el(srcFolder).getBoundingClientRect(),
+      dockBounds = el("#dock-mount").getBoundingClientRect();
+    const chatBar = el("#chat-tabs").getBoundingClientRect();
+    const inspectorBar = el("#inspect-tabs").getBoundingClientRect();
+    assert(
+      el("#workspace-titlebar .workspace-title").textContent ===
+        "Workspace navigation" &&
+        !el(".workspace-title svg") &&
+        el("#chat-tabs .tab.on") &&
+        el('#chat-tabs [data-action="newchat"]') &&
+        chatBar.top >=
+          el("#workspace-titlebar").getBoundingClientRect().bottom - 1 &&
+        Math.abs(chatBar.bottom - inspectorBar.bottom) < 1,
+      "The plain workspace title sits above a separate chat row aligned with the inspector tabs",
+    );
+    assert(
+      el("#file-filter").hidden &&
+        el('#inspect-tabs [data-action="toggle-file-search"]').getAttribute(
+          "aria-expanded",
+        ) === "false" &&
+        folderBounds.top >= inspectorBar.bottom &&
+        folderBounds.top - inspectorBar.bottom < 12,
+      "Workspace files start directly below the toolbar with search collapsed",
+    );
+    assert(
+      !el("#right-pane").inert &&
+        folderBounds.width > 0 &&
+        folderBounds.left >= el("#center").getBoundingClientRect().right - 1 &&
+        dockBounds.top >= folderBounds.bottom &&
+        dockBounds.height > 0 &&
+        activeTerminalTab().textContent === "Terminal",
+      "An empty workspace opens files at the top right and an interactive shell below",
+    );
+    await click(srcFolder);
+    const nestedFile =
+      '#file-results [data-action="file"][data-path="src/navigation.ts"]';
+    await until(() => el(nestedFile), "Expand a local folder");
     await until(
       () =>
-        el("#inspect-content").textContent.includes("Working tree is clean"),
-      "Workspace ready for screenshot",
+        [
+          ["src/main.js", "javascript"],
+          ["src/preview.svg", "image"],
+          ["workspace-preview.html", "html"],
+        ].every(
+          ([path, type]) =>
+            el(
+              `#file-results [data-path="${path}"] use[href="./file-icons.svg#${type}"]`,
+            )?.getBBox().width > 0,
+        ),
+      "Render the bundled SVG symbols in WKWebView",
+    );
+    assert(
+      !el(srcFolder).querySelector(".file-icon"),
+      "The file tree keeps an outline icon for the expanded folder",
     );
     await call("qa_capture", { name: "empty-chat" });
+    await enterTerminalLine(
+      el("#dock-mount .xterm-helper-textarea"),
+      "mkdir from-terminal && printf 'CWD=%s\\n' \"$PWD\"",
+    );
+    await until(
+      async () =>
+        atob(
+          (await call("term_read", { id: firstShell, offset: 0 })).data,
+        ).includes("CWD=" + state.roots[0].path),
+      "Default shell starts in the selected worktree",
+    );
+    await until(
+      () => el('#file-results [data-action="dir"][data-path="from-terminal"]'),
+      "The tree reflects a folder created in the docked shell",
+    );
+    await click(nestedFile);
+    assert(
+      el(".file-code")?.textContent.includes("activeWorkspace") &&
+        el("#dock-mount .xterm") &&
+        activeTerminalTab()?.dataset.id === firstShell,
+      "Opening a nested file previews its contents and keeps the same workspace shell",
+    );
+    await action("chat");
     await action("draft-intro");
     assert(
       el("#prompt").value.startsWith("Explain how") &&
@@ -981,6 +1095,13 @@
       "New workspace in a project skips choosing the repository again",
     );
     await action("dismiss");
+    await click('[data-action="panel"][data-id="changes"]');
+    await click('#tabs [data-action="right"]');
+    await call("repo_settings", {
+      repo: secondRepo.id,
+      setup: "pwd",
+      action: "",
+    });
     await click(
       '#workspaces [data-action="create"][data-repo="' + secondRepo.id + '"]',
     );
@@ -1074,9 +1195,16 @@
       () =>
         el(".naming-status") &&
         el(".thread .message.user")?.textContent === quickText &&
-        el("#prompt")?.value === "",
-      "The first prompt is only in the transcript while the agent chooses names",
+        el("#prompt")?.value === "" &&
+        !el("#right-pane").inert &&
+        el(srcFolder) &&
+        el("#dock-mount .xterm") &&
+        activeTerminalTab()?.textContent === "Terminal" &&
+        activeTerminalTab().dataset.id !== firstShell,
+      "While the agent names the workspace, the prompt is in the transcript and the file tree and shell are available",
     );
+    const namingShell = activeTerminalTab().dataset.id;
+    el("#dock-mount .xterm-helper-textarea").focus();
     await until(
       () => el("#view").textContent.includes("Brief turn finished."),
       "Create and send from one prompt",
@@ -1087,6 +1215,18 @@
     );
     const quickRoot = quickState.roots.find((r) => r.space === created[0]?.id);
     const quickChat = quickState.chats.find((c) => c.root === quickRoot?.id);
+    const quickTerms = (await call("term_list")).filter(
+      (t) => t.root === quickRoot.id,
+    );
+    assert(
+      el(srcFolder) &&
+        el("#inspect-content").dataset.filesRoot === quickRoot.id &&
+        activeTerminalTab()?.dataset.id === namingShell &&
+        quickTerms.some((t) => t.id === namingShell && t.name === "Terminal") &&
+        quickTerms.some((t) => t.name === "Setup" && t.exit === 0) &&
+        document.activeElement === el("#dock-mount .xterm-helper-textarea"),
+      "A workspace created with a prompt reopens a hidden inspector and keeps its shell and keyboard focus through naming and setup",
+    );
     assert(
       created.length === 1 &&
         quickRoot?.repo === secondRepo.id &&
@@ -1214,13 +1354,24 @@
           chat: (await call("state")).chats.find((c) => c.provider === "claude")
             .id,
         })
-      ).length && !el("#dialog").open,
+      ).length &&
+        !el("#dialog").open &&
+        el(srcFolder) &&
+        el("#dock-mount .xterm") &&
+        activeTerminalTab()?.textContent === "Terminal",
       "A failed agent launch leaves the first prompt editable in its created workspace",
     );
     await click(
       '#workspaces [data-action="space"][data-id="' +
         state.roots[0].space +
         '"]',
+    );
+    assert(
+      activeTerminalTab()?.dataset.id === firstShell &&
+        (await call("term_list")).filter(
+          (t) => t.root === root && t.name === "Terminal",
+        ).length === 1,
+      "Returning to the first checkout reuses its original shell",
     );
     const otherWorkspace = "#sidebar-workspace-" + quickRoot.id + " .space-row";
     const otherMenu = await sidebarContext(otherWorkspace);
@@ -1249,6 +1400,18 @@
       "Projects with workspaces cannot be removed",
     );
     keydown(document.activeElement, "Escape");
+    await action("workspace-menu");
+    assert(
+      el('#action-menu [data-action="checkpoints"]') &&
+        el(".workspace-title").getAttribute("aria-expanded") === "true",
+      "The workspace title opens the current workspace menu and history",
+    );
+    await click('#action-menu [data-action="checkpoints"]');
+    await until(
+      () => el("#dialog[open] #dialog-title")?.textContent === "Checkpoints",
+      "Open workspace history from the title menu",
+    );
+    await click('#dialog [data-action="dismiss"]');
     await action("workspace-menu");
     await action("attach-repo");
     await until(
@@ -1427,10 +1590,23 @@
       "Attach a review to a real diff line",
     );
     await click('[data-action="panel"][data-id="files"]');
-    await until(() => el("#file-filter"), "File search");
+    await focusWindow();
+    await click('#inspect-tabs [data-action="toggle-file-search"]');
+    assert(
+      !el("#file-filter").hidden &&
+        document.activeElement === el("#file-filter") &&
+        Math.abs(
+          el("#inspect-tabs").getBoundingClientRect().height -
+            inspectorBar.height,
+        ) < 1,
+      "File search opens inline and receives keyboard focus",
+    );
     text(el("#file-filter"), "navigation");
     await until(
-      () => el('[data-action="file"][data-path="src/navigation.ts"]'),
+      () =>
+        el(
+          '[data-action="file"][data-path="src/navigation.ts"] use[href="./file-icons.svg#typescript"]',
+        ),
       "Filter repository files",
     );
     el("#file-filter").focus();
@@ -1455,6 +1631,23 @@
     assert(
       el(".file-code").textContent.includes("activeWorkspace"),
       "Read changed file",
+    );
+    el("#file-filter").focus();
+    el("#file-filter").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await until(
+      () => el(srcFolder) && el("#file-filter").hidden,
+      "Restore the unfiltered file tree",
+    );
+    assert(
+      el("#file-filter").value === "" &&
+        document.activeElement?.dataset.action === "toggle-file-search",
+      "Escape clears the file search and returns focus to its toolbar button",
     );
     await action("edit-file");
     const original = el("[name=text]").value;
@@ -1527,8 +1720,17 @@
     await click('[data-action="panel"][data-id="changes"]');
     await action("term-menu");
     await action("shell");
-    await until(() => el(".xterm"), "Lazy terminal");
-    const terminal = (await call("term_list"))[0];
+    await until(
+      () => el(".xterm") && activeTerminalTab()?.dataset.id !== firstShell,
+      "Open another shell",
+    );
+    const terminal = (await call("term_list")).find(
+      (t) => t.id === activeTerminalTab()?.dataset.id && t.root === root,
+    );
+    assert(
+      terminal?.name === "Terminal" && terminal.id !== firstShell,
+      "The plus menu still opens an independent shell",
+    );
     await call("term_input", {
       id: terminal.id,
       text: "printf 'terminal-%s\\n' ok\n",
@@ -1542,6 +1744,8 @@
     );
     assert(true, "Round trip through a real interactive PTY");
     await click('[data-action="panel"][data-id="files"]');
+    if (el(srcFolder)?.getAttribute("aria-expanded") === "false")
+      await click(srcFolder);
     await click('[data-action="file"][data-path="src/navigation.ts"]');
     await action("wide");
     await until(() => el("#wide-mount .xterm"), "Expand a running terminal");
@@ -1589,7 +1793,19 @@
     await action("term-close");
     await click("#dialog [type=submit]");
     const before = await call("term_list");
-    assert(before.length === 0, "Close terminal and release child");
+    assert(
+      !before.some((t) => t.id === terminal.id || t.id === ssh.id) &&
+        activeTerminalTab()?.dataset.id === firstShell,
+      "Closing extra terminals releases their children and returns to the workspace shell",
+    );
+    await action("term-close");
+    await click("#dialog [type=submit]");
+    await until(() => !el("#dialog").open, "Finish closing the last shell");
+    assert(
+      !(await call("term_list")).some((t) => t.root === root) &&
+        !el("#dock-mount .xterm"),
+      "Closing the last shell leaves it closed",
+    );
     const archiveData = {
       space: state.roots.find((r) => r.id === root).space,
       field: "archived",
@@ -1616,6 +1832,7 @@
       () => el(closeRow)?.dataset.local === "true",
       "Sidebar marks unpublished work",
     );
+    await focusWindow();
     el(closeRow).focus();
     await until(() => {
       const close = el(closeRow);
@@ -1801,25 +2018,8 @@
       () => el("#picker-auth .xterm-helper-textarea"),
       "OpenSSH host-key confirmation in the picker",
     );
-    const clipboard = new DataTransfer();
-    clipboard.setData("text/plain", "yes");
     const authInput = el("#picker-auth .xterm-helper-textarea");
-    authInput.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData: clipboard,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    authInput.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        code: "Enter",
-        keyCode: 13,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    await enterTerminalLine(authInput, "yes");
     await until(
       () => el("#picker-name"),
       "Browse after interactive host-key verification",
@@ -1873,6 +2073,23 @@
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
     await click('[data-action="remote-dir"][data-path="src"]');
+    assert(
+      el("#chat-tabs").hidden && el("#file-filter").hidden,
+      "SSH workspaces show the file tree without an empty chat row or search field",
+    );
+    await click('#inspect-tabs [data-action="toggle-file-search"]');
+    text(el("#file-filter"), "workspace.ts");
+    await until(
+      () =>
+        !el('[data-action="remote-file"][data-path="README.md"]') &&
+        el('[data-action="remote-file"][data-path="src/workspace.ts"]'),
+      "Filter expanded SSH folders inline",
+    );
+    await click('#inspect-tabs [data-action="toggle-file-search"]');
+    await until(
+      () => el('[data-action="remote-file"][data-path="README.md"]'),
+      "Closing remote search restores its tree",
+    );
     await click('[data-action="remote-file"][data-path="src/workspace.ts"]');
     await until(
       () => el(".file-code")?.textContent.includes("resolveWorkspace"),
@@ -1902,9 +2119,10 @@
         '"]',
     );
     await until(() => el("#prompt"), "Return to local project");
+    await click('[data-action="panel"][data-id="changes"]');
     await until(
       () => el('[data-action="diff"][data-path="src/navigation.ts"]'),
-      "Changes inspector restored",
+      "Inspect the local changes after returning from SSH",
     );
     await call("qa_capture", { name: "local-workspace" });
     const pasteImage = new DataTransfer();

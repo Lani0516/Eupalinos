@@ -50,12 +50,13 @@ export function createTerminalView() {
       s.busy = false;
     }
   }
-  function mount(id, el) {
+  function mount(id, el, focus = true) {
     if (view?.id === id) {
       if (el !== view.el && el?.isConnected) {
         view.el.id = el.id;
         el.replaceWith(view.el);
       }
+      if (focus) view.x.focus();
       return;
     }
     detach();
@@ -111,7 +112,7 @@ export function createTerminalView() {
         });
     });
     void paint(id);
-    x.focus();
+    if (focus) x.focus();
   }
   return { detach, recolor, paint, mount };
 }

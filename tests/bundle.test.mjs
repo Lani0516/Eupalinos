@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
+import { fileIcon } from "../ui/file-icons.js";
 
 test("the initial UI excludes terminal and Markdown engines", async () => {
   const files = await readdir("dist");
@@ -26,4 +27,21 @@ test("native bridge is limited to the project window", async () => {
   assert.ok(
     !cap.permissions.some((p) => p.startsWith("shell:") || p.startsWith("fs:")),
   );
+});
+
+test("file type icons resolve to local SVG symbols in the build", async () => {
+  const sprite = await readFile("dist/file-icons.svg", "utf8");
+  for (const [path, type] of [
+    ["dist/chunk.mjs", "javascript"],
+    ["src/index.d.TS", "typescript"],
+    ["src/view.tsx", "react"],
+    ["public/icon.SVG", "image"],
+    ["index.html", "html"],
+    ["nested/.gitignore", "git"],
+    ["nested/.env.local", "config"],
+    ["nested/package.json", "npm"],
+  ]) {
+    assert.ok(fileIcon(path).includes(`href="./file-icons.svg#${type}"`), path);
+    assert.ok(sprite.includes(`<symbol id="${type}"`), type);
+  }
 });

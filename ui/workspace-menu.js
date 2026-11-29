@@ -43,7 +43,8 @@ export function workspaceMenu(s, anchor, space, root, options, chat) {
             "Reveal worktree in Finder",
             "",
             `${checkout} data-scope="workspace"`,
-          )
+          ) +
+          (chat ? row("checkpoints", "History", "Workspace history") : "")
         : "";
   actionMenu(
     anchor,

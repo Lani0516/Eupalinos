@@ -28,7 +28,10 @@
       </div>
       <div class="divider" id="split-left"></div>
       <main id="center">
-        <header id="tabs" data-tauri-drag-region></header>
+        <header id="tabs">
+          <div id="workspace-titlebar" data-tauri-drag-region></div>
+          <nav id="chat-tabs" hidden></nav>
+        </header>
         <section id="view"></section>
         <div id="composer"></div>
       </main>
@@ -36,7 +39,17 @@
       <div class="side-pane" id="right-pane">
         <aside id="inspector">
           <header id="githead"></header>
-          <nav id="inspect-tabs"></nav>
+          <nav id="inspect-tabs">
+            <div id="inspect-panels"></div>
+            <input
+              id="file-filter"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              hidden
+            />
+            <div id="inspect-actions"></div>
+          </nav>
           <div id="inspect-content"></div>
           <div id="term-resize"></div>
           <section id="dock">
