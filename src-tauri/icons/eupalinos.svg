@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img">
-  <title>NAC — Not Another Conductor</title>
+  <title>Eupalinos</title>
   <defs>
     <path id="notehead" fill-rule="evenodd" d="
       M146 32
@@ -15,7 +15,7 @@
       L182 150
       C176 108 134 62 93 62Z"/>
   </defs>
-  <path fill="#223f35" d="
+  <path fill="#171717" d="
     M99 25H157
     C183 25 196 25 207 31 C215 35 221 41 225 49 C231 60 231 73 231 99
     V157
@@ -24,5 +24,5 @@
     C73 231 60 231 49 225 C41 221 35 215 31 207 C25 196 25 183 25 157
     V99
     C25 73 25 60 31 49 C35 41 41 35 49 31 C60 25 73 25 99 25Z"/>
-  <use href="#notehead" transform="translate(44 43) scale(.65625)" fill="#f4efdc"/>
+  <use href="#notehead" transform="translate(44 43) scale(.65625)" fill="#ffffff"/>
 </svg>

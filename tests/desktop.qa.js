@@ -206,13 +206,13 @@
       "Restore zoom before testing onboarding settings",
     );
     assert(
-      document.title === "NAC" &&
-        el(".page h1")?.textContent === "Welcome to NAC",
-      "NAC is the desktop and home page name",
+      document.title === "Eupalinos" &&
+        el(".page h1")?.textContent === "Welcome to Eupalinos",
+      "Eupalinos is the desktop and home page name",
     );
     await until(
-      () => el(".page .nac-mark use")?.getBBox().width > 0,
-      "NAC logo renders from the bundled SVG",
+      () => el(".page .eupalinos-mark use")?.getBBox().width > 0,
+      "Eupalinos logo renders from the bundled SVG",
     );
     const r = await call("repo_add", { path: dir + "/fixture" });
     const secondRepo = await call("repo_add", { path: dir + "/demo-library" });

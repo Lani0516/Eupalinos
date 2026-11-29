@@ -7,7 +7,8 @@ if [[ ! $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
     echo 'Expected a major.minor.patch release version.' >&2
     exit 1
 fi
-app="NAC.app"
+product=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+app="$product.app"
 target_root=$(cargo metadata --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml | node -p "JSON.parse(require('fs').readFileSync(0)).target_directory")
 arch=$(uname -m)
 args=(--ci --bundles app,dmg)
@@ -32,15 +33,17 @@ if [[ $arch == universal ]]; then
     bash scripts/check-macos-architectures.sh "$bundle/Contents/MacOS/nac"
     out="release/v$version"
     mkdir -p "$out"
-    cp "$bundles/dmg/NAC_${version}_universal.dmg" "$out/NAC-macOS-universal.dmg"
-    cp "$bundles/macos/NAC.app.tar.gz" "$bundles/macos/NAC.app.tar.gz.sig" "$out/"
+    # Keep the published asset names compatible with the existing update feed.
+    cp "$bundles/dmg/${product}_${version}_universal.dmg" "$out/NAC-macOS-universal.dmg"
+    cp "$bundles/macos/$app.tar.gz" "$out/NAC.app.tar.gz"
+    cp "$bundles/macos/$app.tar.gz.sig" "$out/NAC.app.tar.gz.sig"
     node scripts/release-manifest.mjs "$out" "$version"
     echo "Public release assets: $out"
 else
     ditto "$bundle" "release/$app"
-    ditto -c -k --sequesterRsrc --keepParent "$bundle" "release/NAC-macOS-$arch.zip"
+    ditto -c -k --sequesterRsrc --keepParent "$bundle" "release/$product-macOS-$arch.zip"
     dmg_arch=$arch
     [[ $arch != arm64 ]] || dmg_arch=aarch64
     [[ $arch != x86_64 ]] || dmg_arch=x64
-    cp "$bundles/dmg/NAC_${version}_${dmg_arch}.dmg" "release/NAC-macOS-$arch.dmg"
+    cp "$bundles/dmg/${product}_${version}_${dmg_arch}.dmg" "release/$product-macOS-$arch.dmg"
 fi

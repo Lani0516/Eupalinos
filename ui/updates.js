@@ -14,11 +14,11 @@ let timer;
 
 export function updateStatus() {
   const busy = ["checking", "downloading", "installing"].includes(phase);
-  let message = current ? "NAC " + current : "";
+  let message = current ? "Eupalinos " + current : "";
   if (!enabled)
     message = L(
-      "Install NAC in Applications to update.",
-      "請先將 NAC 拖入「應用程式」再更新。",
+      "Install Eupalinos in Applications to update.",
+      "請先將 Eupalinos 拖入「應用程式」再更新。",
     );
   else if (phase === "checking")
     message = L("Checking for updates…", "正在檢查更新⋯");
@@ -26,18 +26,18 @@ export function updateStatus() {
     message += L(" is up to date.", " 已是最新版本。");
   else if (phase === "available")
     message = L(
-      "NAC " + version + " is available.",
-      "NAC " + version + " 已發布。",
+      "Eupalinos " + version + " is available.",
+      "Eupalinos " + version + " 已發布。",
     );
   else if (phase === "downloading")
     message = L(
-      "Downloading NAC " + version + "…",
-      "正在下載 NAC " + version + "⋯",
+      "Downloading Eupalinos " + version + "…",
+      "正在下載 Eupalinos " + version + "⋯",
     );
   else if (phase === "ready")
     message = L(
-      "NAC " + version + " is ready for your next launch.",
-      "NAC " + version + " 已下載，下次開啟時套用。",
+      "Eupalinos " + version + " is ready for your next launch.",
+      "Eupalinos " + version + " 已下載，下次開啟時套用。",
     );
   else if (phase === "installing")
     message = L("Installing and restarting…", "正在安裝並重新開啟⋯");

@@ -12,7 +12,7 @@ int requestAgentNotifications(void) {
 }
 void postAgentNotification(const char *message) {
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
-    content.title = @"NAC";
+    content.title = @"Eupalinos";
     content.body = [NSString stringWithUTF8String:message];
     UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:content trigger:nil];
     [[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:request withCompletionHandler:nil];

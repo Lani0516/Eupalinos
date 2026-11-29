@@ -1,4 +1,4 @@
-# Zephium、Terax 與 NAC 的桌面架構
+# Zephium、Terax 與 Eupalinos 的桌面架構
 
 研究日期為 2026-11-26。本機為 Apple Silicon M1 Pro、macOS 27.3。以下分別標示發行檔、安裝內容、上游實驗與本專案量測。原始碼連結固定到查核時的版本。
 
@@ -8,9 +8,8 @@
 |---|---|---:|---:|---:|
 | Zephium | 1.0.5 | 25,732,209 bytes（24.54 MiB） | 51.73 MiB | 46.03／5.69 MiB |
 | Terax | 0.8.6 | 6,739,016 bytes（6.43 MiB） | 8.96 MiB | 8.10／0.86 MiB |
-| Conductor | 0.101.1 | 未量測 | 540.13 MiB | 0.05／288.24 MiB |
 
-DMG 數字來自相同版本的 GitHub release asset；安裝大小取自本機 `du -sk`，每單位為 1024 bytes。應用程式支援目錄、工作樹、外部 CLI、系統框架與記憶體各有獨立成本。這台 Mac 的 Conductor bundle 在 Frameworks 內包含 Electron Framework，在 Resources 也有約 288 MiB。因此整個安裝容量差距不能全歸給瀏覽器引擎。[Zephium 1.0.5 發行檔](https://github.com/zephium-browser/Zephium/releases/tag/v1.0.5) · [Terax 0.8.6 發行檔](https://github.com/crynta/terax-ai/releases/tag/v0.8.6)
+DMG 數字來自相同版本的 GitHub release asset；安裝大小取自本機 `du -sk`，每單位為 1024 bytes。應用程式支援目錄、工作樹、外部 CLI、系統框架與記憶體各有獨立成本。[Zephium 1.0.5 發行檔](https://github.com/zephium-browser/Zephium/releases/tag/v1.0.5) · [Terax 0.8.6 發行檔](https://github.com/crynta/terax-ai/releases/tag/v0.8.6)
 
 ## 如何共用一套程式
 
@@ -29,16 +28,16 @@ Tauri 在原生行程內處理視窗、作業系統操作與 IPC。Web 介面把
 - **控制啟動依賴。** Vite 把 AI provider SDK、編輯器及語言模組分成可延後載入的 chunks，刻意安排共用 helper，以免小功能間接拉入大型套件。Rust release 使用 fat LTO 和 size optimization。兩者降低的分別是啟動時要解析的 JS 與發行檔原生程式碼大小。[Vite 配置](https://github.com/crynta/terax-ai/blob/1fdbc50e53b3ac53db3ba80057805a2d54258545/vite.config.ts) · [Rust 配置](https://github.com/crynta/terax-ai/blob/1fdbc50e53b3ac53db3ba80057805a2d54258545/src-tauri/Cargo.toml)
 - **較新的實作。** 在另一個固定 revision，終端改用 Ghostty WASM 模型與每視窗共用的 WebGPU canvas。該版按變動列上傳、合併背景 PTY 通知，並對資料佇列實施背壓。上游在 M4 測十個 20 Hz spinner，IPC 約由每秒 345 次降至 55 次；靜止且有焦點的終端約 0.24% CPU。獨立 WASM 配置量、整個視窗的 footprint、Windows/Linux 的表現需要各自量測。這些數字屬於新架構的上游實驗。[資源架構與量測方法](https://github.com/crynta/terax-ai/blob/952419f9e56523df4235a09915973859d559c6d3/docs/architecture/ghostty-resource-efficiency.md) · [PTY 佇列](https://github.com/crynta/terax-ai/blob/952419f9e56523df4235a09915973859d559c6d3/src-tauri/src/modules/pty/queue.rs)
 
-## NAC 的取捨
+## Eupalinos 的取捨
 
 | 做法 | 對這個專案的影響 |
 |---|---|
 | AppKit 或 SwiftUI 全原生 | 適合只做 Mac，可以免除 WebContent 行程。若未來支援其他桌面平台，需要再實作介面與互動。 |
 | Rust、Tauri 2、系統 WebView | 本專案採用。單一 WebView 完成三欄佈局；工作區分頁共用畫面，PTY 與 Web UI 分開。可保留大部分介面與工作域模型，平台相容性仍要逐一驗證。 |
-| Electron | 與目前本機的 Conductor 同樣可固定 Chromium 版本，複雜 Web 相容性較容易控制；隨包附帶引擎的安裝體積不符合這次優先順序。 |
+| Electron | 可以固定 Chromium 版本，使複雜 Web 相容性較容易控制。隨套件附帶引擎會增加安裝體積。 |
 
 本專案使用原生 DOM，將 xterm 與 Markdown 各自動態匯入。程式平時沒有常駐 Node 開發伺服器，也不內嵌模型或 AI SDK。只有使用者開啟終端、送出訊息、連線 SSH 時才啟動對應程序。終端輸出以固定 256 KiB ring 保存；未讀取時只通知 UI 一次，避免背景輸出塞滿 IPC。可見終端才建立 renderer。SQLite 儲存結構化資料，依聊天分頁載入訊息，每次最多 80 筆。Git diff、原始碼預覽都有大小上限。
 
 取捨也有具體成本。WebKit 另有 WebContent、GPU 與 Networking 行程；CLI、自行啟動的 dev server、SSH 及 Git worktree 都有額外資源耗用。背景終端如果產生超過 ring 上限的輸出，回到該終端時早期的輸出會被淘汰。Git checkpoint 會把工作檔案內容寫入 Git 物件庫，專案愈大或二進位檔愈多，磁碟成長可能愈顯著。
 
-介面以這台 Mac 的 Conductor 版本和官方展示畫面為對照，重作左側 workspace、中間 chat／diff、右側 files／changes／checks 與底部 terminal。SSH 專案重用系統 OpenSSH 的已驗證連線，在選定的遠端目錄執行檔案瀏覽與互動終端。[Conductor 官方畫面](https://www.conductor.build/) · [工作區流程](https://www.conductor.build/docs/concepts/workflow) · [Diff Viewer](https://www.conductor.build/docs/reference/diff-viewer) · [鍵盤操作](https://www.conductor.build/docs/reference/keyboard-shortcuts)
+SSH 專案重用系統 OpenSSH 的已驗證連線，在選定的遠端目錄執行檔案瀏覽與互動終端。

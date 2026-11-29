@@ -268,7 +268,7 @@ function homePage() {
     })
     .join("");
   $("#view").innerHTML =
-    `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to NAC")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${L("Choose a project to open a workspace.", "選擇專案，開啟工作區。")}</p><div class="home-sources">${source("local", "FolderOpen", L("Open a local repository", "開啟本機儲存庫"), L("Create a branch and work with an agent on this Mac.", "在這台 Mac 建立分支，開始與代理協作。"))}${source("remote", "SquareTerminal", t("Connect via SSH"), L("Browse remote files and open a terminal on the host.", "瀏覽遠端檔案，並在主機上開啟終端機。"))}</div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${esc(r.id)}"`)).join("")}${row("add-project", "Plus", "Add project")}` : ""}</div>`;
+    `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to Eupalinos")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${L("Choose a project to open a workspace.", "選擇專案，開啟工作區。")}</p><div class="home-sources">${source("local", "FolderOpen", L("Open a local repository", "開啟本機儲存庫"), L("Create a branch and work with an agent on this Mac.", "在這台 Mac 建立分支，開始與代理協作。"))}${source("remote", "SquareTerminal", t("Connect via SSH"), L("Browse remote files and open a terminal on the host.", "瀏覽遠端檔案，並在主機上開啟終端機。"))}</div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${esc(r.id)}"`)).join("")}${row("add-project", "Plus", "Add project")}` : ""}</div>`;
 }
 function setPaneHidden(side, hidden) {
   $("#layout").classList.toggle(`hide-${side}`, hidden);
@@ -1787,7 +1787,8 @@ async function boot() {
 }
 boot().catch((e) => {
   call("startup_error", { message: String(e) }).catch(() => {});
-  document.querySelector("#view").textContent = "Could not open NAC: " + e;
+  document.querySelector("#view").textContent =
+    "Could not open Eupalinos: " + e;
   toast(e);
 });
 setInterval(() => {
