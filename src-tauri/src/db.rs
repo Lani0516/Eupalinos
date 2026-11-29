@@ -69,6 +69,9 @@ pub fn init(dir: &Path) -> Result<()> {
     CREATE TABLE IF NOT EXISTS archived_checkouts(root TEXT PRIMARY KEY REFERENCES roots(id),record TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY,chat TEXT REFERENCES chats(id),role TEXT NOT NULL,body TEXT NOT NULL,created INTEGER DEFAULT(unixepoch()));
     CREATE INDEX IF NOT EXISTS msg_chat ON messages(chat,seq);
+    CREATE INDEX IF NOT EXISTS msg_user ON messages(chat,seq) WHERE role='user';
+    CREATE TABLE IF NOT EXISTS agent_turns(seq INTEGER PRIMARY KEY REFERENCES messages(seq),started_ms INTEGER NOT NULL,ended_ms INTEGER,outcome TEXT,reply_seq INTEGER REFERENCES messages(seq));
+    CREATE TABLE IF NOT EXISTS tool_activity(seq INTEGER PRIMARY KEY REFERENCES messages(seq),label TEXT NOT NULL,kind TEXT NOT NULL,detail TEXT NOT NULL,line_count INTEGER,state TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),kind TEXT NOT NULL,path TEXT DEFAULT '',line INTEGER DEFAULT 0,body TEXT NOT NULL,done INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pending_update(id INTEGER PRIMARY KEY CHECK(id=1),manifest TEXT NOT NULL,package BLOB NOT NULL);
@@ -181,13 +184,46 @@ pub fn chat(db: &Connection, key: &str) -> Result<(String, String, Option<String
     )
     .map_err(err)
 }
-pub fn add_message(db: &Connection, chat: &str, role: &str, body: &str) -> Result<()> {
+pub fn add_message(db: &Connection, chat: &str, role: &str, body: &str) -> Result<i64> {
     db.execute(
         "INSERT INTO messages(chat,role,body) VALUES(?,?,?)",
         params![chat, role, body],
     )
     .map_err(err)?;
-    Ok(())
+    Ok(db.last_insert_rowid())
+}
+// Page at user-message boundaries so a long running turn keeps its timer, counts and reply.
+fn transcript(db: &Connection, v: &Value) -> Result<Value> {
+    let chat = arg(v, "chat")?;
+    let before = v["before"].as_i64().unwrap_or(i64::MAX);
+    let tx = db.unchecked_transaction().map_err(err)?;
+    let edge: Option<i64> = tx.query_row(
+        "SELECT MIN(seq) FROM (SELECT seq FROM messages WHERE chat=? AND seq<? ORDER BY seq DESC LIMIT 80)",
+        params![chat, before], |r| r.get(0),
+    ).map_err(err)?;
+    let Some(edge) = edge else {
+        return Ok(json!({"entries":[],"older":false}));
+    };
+    let edge = edge.min(v["from"].as_i64().unwrap_or(edge));
+    let first: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(seq),?2) FROM messages WHERE chat=?1 AND role='user' AND seq<=?2",
+            params![chat, edge],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let older: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE chat=? AND seq<?)",
+            params![chat, first],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let entries = rows(&tx, "SELECT m.seq,m.role,COALESCE(t.label,m.body) AS body,r.started_ms,r.ended_ms,r.outcome,r.reply_seq,
+        t.kind,t.detail,t.line_count,t.state FROM messages m LEFT JOIN agent_turns r USING(seq)
+        LEFT JOIN tool_activity t USING(seq) WHERE m.chat=? AND m.seq>=? AND m.seq<? ORDER BY m.seq",
+        params![chat, first, before])?;
+    Ok(json!({"entries":entries,"older":older}))
 }
 pub fn setting(db: &Connection, key: &str) -> String {
     db.query_row("SELECT value FROM settings WHERE key=?", [key], |r| {
@@ -209,6 +245,7 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
             let before = v["before"].as_i64().unwrap_or(i64::MAX);
             rows(db,"SELECT * FROM (SELECT * FROM messages WHERE chat=? AND seq<? ORDER BY seq DESC LIMIT 80) ORDER BY seq",params![arg(v,"chat")?,before])
         }
+        "transcript" => transcript(db, v),
         "new_chat" => {
             let key = id();
             let provider = v["provider"].as_str().unwrap_or("codex");

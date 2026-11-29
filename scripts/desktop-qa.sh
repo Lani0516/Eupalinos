@@ -117,7 +117,7 @@ launch(){
     python3 -c 'import json,sys;sys.exit(not json.load(open(sys.argv[1]))["ok"])' "$qa_dir/result.json"
 }
 launch
-for shot in local-workspace remote-project settings-general first-run composer workspace-tools-chat workspace-tools-preview project-hosts project-folders workspace-create branch-picker repo-picker sidebar-project-menu sidebar-workspace-menu sidebar-workspace-heading model-picker ultra-composer workspace-close settings-appearance settings-shortcuts settings-agents settings-usage empty-chat; do
+for shot in local-workspace remote-project settings-general first-run composer agent-activity workspace-tools-chat workspace-tools-preview project-hosts project-folders workspace-create branch-picker repo-picker sidebar-project-menu sidebar-workspace-menu sidebar-workspace-heading model-picker ultra-composer workspace-close settings-appearance settings-shortcuts settings-agents settings-usage empty-chat; do
     for ((i=0;i<60;i++)); do [[ -s "$qa_dir/$shot.png" ]] && break; sleep .1; done
     test -s "$qa_dir/$shot.png"
     cp "$qa_dir/$shot.png" ".context/$shot.png"

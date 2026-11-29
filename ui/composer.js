@@ -276,7 +276,7 @@ export function drawComposer(s, act, refresh, provider) {
     more.onclick = () => showAll(more.getAttribute("aria-expanded") !== "true");
   }
   p.value = localStorage.getItem("draft." + chat) || "";
-  if (p.value.trim() === s.namingPrompts.get(chat)) p.value = "";
+  if (p.value.trim() === s.namingPrompts.get(chat)?.prompt) p.value = "";
   const box = el.querySelector(".composer-box");
   const grow = () => {
     p.style.height = "auto";

@@ -38,9 +38,27 @@ if [ "$prompt" = "Hold this fixture turn" ]; then
 fi
 case "$*" in
   *"resume --json 11111111-1111-4111-8111-111111111111 -"*)
+    echo '{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"I found where the workspace selection resets. I’ll update the navigation file and check the diff."}}'
+    echo '{"type":"item.started","item":{"type":"file_change","id":"edit","changes":[{"kind":"update","path":"src/navigation.ts"}]}}'
     printf '%s\n' 'export const activeWorkspace = "navigation";' > src/navigation.ts
     if [ "$prompt" = "Apply the change and summarize it." ]; then printf 'Local working note\n' > scratch-local.txt; fi
-    printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","command":"git diff -- src/navigation.ts"}}'
+    echo '{"type":"item.completed","item":{"type":"file_change","id":"edit","changes":[{"kind":"update","path":"src/navigation.ts"}]}}'
+    echo '{"type":"item.started","item":{"type":"command_execution","id":"diff","command":"/bin/bash -lc \"git diff -- src/navigation.ts\"","status":"in_progress"}}'
+    git diff -- src/navigation.ts >/dev/null
+    if [ "$prompt" = "Apply the change and summarize it." ]; then
+      waits=0
+      until [ -f "$NAC_DATA_DIR/release-activity" ]; do
+        if [ "$waits" -ge 600 ]; then
+          printf '%s\n' "Timed out waiting for the desktop activity check" >&2
+          exit 6
+        fi
+        sleep .1
+        waits=$((waits + 1))
+      done
+    else
+      sleep 2.5
+    fi
+    echo '{"type":"item.completed","item":{"type":"command_execution","id":"diff","command":"/bin/bash -lc \"git diff -- src/navigation.ts\"","exit_code":0}}'
     printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Updated `src/navigation.ts` to retain the selected workspace.\n\n- The sidebar now reopens the active workspace.\n- The change is available in the Changes panel."}}'
     ;;
   *"resume"*) echo "Invalid conversation resume arguments" >&2; exit 2;;

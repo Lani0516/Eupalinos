@@ -13,6 +13,10 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
             .map_err(err)?;
             Ok(Value::Null)
         }
+        "qa_release_activity" => {
+            std::fs::write(dir.join("release-activity"), "").map_err(err)?;
+            Ok(Value::Null)
+        }
         "qa_sample_image" => {
             use base64::{engine::general_purpose::STANDARD, Engine};
             Ok(json!(STANDARD.encode(
@@ -102,6 +106,7 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
                 "first-run",
                 "composer",
                 "workspace-tools-chat",
+                "agent-activity",
                 "workspace-create",
                 "branch-picker",
                 "repo-picker",

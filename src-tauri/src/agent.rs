@@ -1,10 +1,12 @@
+mod activity;
 mod naming;
+mod protocol;
 use crate::db::{self, arg, err, Result};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufReader, Read, Write},
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -305,80 +307,6 @@ impl Jobs {
         }
     }
 }
-#[derive(Default, Debug)]
-struct Parsed {
-    session: Option<String>,
-    messages: Vec<(String, String)>,
-}
-fn parse(provider: &str, v: &Value, started_tools: &mut HashSet<String>) -> Parsed {
-    let mut out = Parsed::default();
-    let ty = v["type"].as_str().unwrap_or("");
-    out.session = ["thread_id", "session_id", "sessionID"]
-        .iter()
-        .find_map(|key| v[*key].as_str())
-        .map(str::to_owned);
-    let mut add = |role: &str, s: Option<&str>| {
-        if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
-            out.messages.push((role.into(), s.into()))
-        }
-    };
-    match (provider, ty) {
-        ("codex", "item.started" | "item.completed") if v["item"]["type"] == "mcp_tool_call" => {
-            let item = &v["item"];
-            let id = item["id"].as_str();
-            // Log on start: a completion can carry several MiB of PNG data. Older peers
-            // emitting completion only still produce one activity entry.
-            let show = if ty == "item.started" {
-                id.is_some_and(|id| started_tools.insert(id.to_owned()))
-            } else {
-                !id.is_some_and(|id| started_tools.remove(id))
-            };
-            if show {
-                let server = item["server"].as_str().unwrap_or("MCP");
-                let tool = item["tool"].as_str().unwrap_or("tool");
-                add("tool", Some(&format!("{server}.{tool}")));
-            }
-        }
-        ("codex", "item.completed") => {
-            let i = &v["item"];
-            match i["type"].as_str().unwrap_or("") {
-                "agent_message" => add("assistant", i["text"].as_str()),
-                "reasoning" => (),
-                "command_execution" => add("tool", i["command"].as_str()),
-                t => add("tool", Some(t)),
-            }
-        }
-        (_, "error") | ("codex", "turn.failed") => add(
-            "error",
-            v["message"]
-                .as_str()
-                .or(v["error"]["message"].as_str())
-                .or(v["error"].as_str()),
-        ),
-        ("claude" | "cursor", "assistant") => {
-            if let Some(items) = v["message"]["content"].as_array() {
-                for i in items {
-                    match i["type"].as_str() {
-                        Some("text") => add("assistant", i["text"].as_str()),
-                        Some("tool_use") => add("tool", i["name"].as_str()),
-                        _ => (),
-                    }
-                }
-            }
-        }
-        ("cursor", "tool_call") if v["subtype"] == "completed" => add(
-            "tool",
-            v["tool_call"]
-                .as_object()
-                .and_then(|o| o.keys().next().map(String::as_str)),
-        ),
-        ("opencode", "text") => add("assistant", v["part"]["text"].as_str()),
-        ("opencode", "tool_use") => add("tool", v["part"]["tool"].as_str()),
-        (_, "result") if v["is_error"] == true => add("error", v["result"].as_str()),
-        _ => (),
-    }
-    out
-}
 fn notify(app: &AppHandle, chat: &str) {
     let _ = app.emit("chat-changed", chat);
 }
@@ -420,24 +348,6 @@ fn error_tail(stderr: impl Read) -> String {
     }
     String::from_utf8_lossy(&tail).trim().to_owned()
 }
-fn protocol_lines(stdout: impl Read, mut consume: impl FnMut(Value)) {
-    let mut r = BufReader::new(stdout);
-    let mut b = Vec::new();
-    let mut oversized = false;
-    while let Ok(n) = (&mut r).take(1024 * 1024).read_until(b'\n', &mut b) {
-        if n == 0 {
-            break;
-        }
-        if n == 1024 * 1024 && b.last() != Some(&b'\n') {
-            oversized = true;
-        } else if oversized {
-            oversized = false;
-        } else if let Ok(v) = serde_json::from_slice(&b) {
-            consume(v);
-        }
-        b.clear();
-    }
-}
 fn valid_session(s: &str) -> bool {
     !s.is_empty() && s.len() < 256 && !s.starts_with('-') && !s.chars().any(char::is_control)
 }
@@ -464,6 +374,7 @@ pub fn start(
         }
         m.insert(key.clone(), Job::default());
     }
+    let started_ms = activity::now_ms();
     let launch = (|| {
         let options = ModelOptions {
             model: v["model"].as_str().unwrap_or(""),
@@ -544,7 +455,12 @@ pub fn start(
         let mut child = jobs.spawn(&key, &mut c)?;
         let save = (|| {
             let tx = db.unchecked_transaction().map_err(err)?;
-            db::add_message(&tx, &key, "user", &prompt)?;
+            let seq = db::add_message(&tx, &key, "user", &prompt)?;
+            tx.execute(
+                "INSERT INTO agent_turns(seq,started_ms) VALUES(?,?)",
+                rusqlite::params![seq, started_ms],
+            )
+            .map_err(err)?;
             tx.execute(
                 "UPDATE chats SET name=? WHERE id=? AND name='New chat'",
                 rusqlite::params![
@@ -559,16 +475,19 @@ pub fn start(
                 ],
             )
             .map_err(err)?;
-            tx.commit().map_err(err)
+            tx.commit().map_err(err)?;
+            Ok(seq)
         })();
-        if let Err(e) = save {
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-            let _ = child.wait();
-            return Err(e);
+        match save {
+            Ok(seq) => Ok((child, seq)),
+            Err(e) => {
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                let _ = child.wait();
+                Err(e)
+            }
         }
-        Ok(child)
     })();
-    let mut child = match launch {
+    let (mut child, turn_seq) = match launch {
         Ok(c) => c,
         Err(e) => {
             jobs.0.lock().unwrap().remove(&key);
@@ -582,36 +501,40 @@ pub fn start(
     notify(&app, &key);
     thread::spawn(move || {
         let errors = thread::spawn(move || error_tail(stderr));
-        let mut spoke = false;
-        let mut started_tools = HashSet::new();
-        protocol_lines(stdout, |v| {
-            crate::preferences::record_usage(&db, &key, &provider, &v);
-            let e = parse(&provider, &v, &mut started_tools);
+        let mut turn = activity::Turn::new(turn_seq);
+        protocol::events(stdout, &provider, &db, &key, |e| {
             if let Some(session) = e.session.filter(|s| valid_session(s)) {
                 let _ = db.execute(
                     "UPDATE chats SET remote_id=? WHERE id=?",
                     rusqlite::params![session, key],
                 );
             }
-            let mut messages = e.messages;
-            if !spoke && v["type"] == "result" && v["is_error"] != true {
-                if let Some(text) = v["result"].as_str() {
-                    messages.push(("assistant".into(), text.into()))
-                }
-            }
-            if !messages.is_empty() {
-                for (role, text) in messages {
-                    if role == "assistant" || role == "error" {
-                        spoke = true
+            if !e.events.is_empty() {
+                for event in e.events {
+                    if let Err(error) = turn.record(&db, &key, event) {
+                        eprintln!("Could not record chat activity: {error}");
                     }
-                    let _ = db::add_message(&db, &key, &role, &text);
                 }
-                notify(&app, &key)
+                notify(&app, &key);
             }
         });
         let exit = child.wait();
         let diagnostic = errors.join().unwrap_or_default();
-        if !exit.as_ref().is_ok_and(|s| s.success()) || !spoke {
+        let cancelled = jobs
+            .0
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|job| job.cancelled);
+        let success = exit.as_ref().is_ok_and(|s| s.success());
+        let outcome = if cancelled {
+            "stopped"
+        } else if !success || turn.failed {
+            "failed"
+        } else {
+            "done"
+        };
+        if !cancelled && (!success || !turn.spoke) {
             let msg = if diagnostic.is_empty() {
                 format!(
                     "CLI finished ({}) without a further reply.",
@@ -622,6 +545,9 @@ pub fn start(
                 diagnostic
             };
             let _ = db::add_message(&db, &key, "system", &msg);
+        }
+        if let Err(error) = turn.finish(&db, outcome) {
+            eprintln!("Could not record the end of the turn: {error}");
         }
         jobs.0.lock().unwrap().remove(&key);
         let _ = app.emit("turn-finished", &key);
@@ -653,57 +579,5 @@ mod tests {
                 "-"
             ]
         );
-    }
-    #[test]
-    fn protocol_events() {
-        let mut started = HashSet::new();
-        assert_eq!(
-            parse(
-                "codex",
-                &json!({"type":"thread.started","thread_id":"test"}),
-                &mut started
-            )
-            .session
-            .as_deref(),
-            Some("test")
-        );
-        for (p, v) in [
-            (
-                "codex",
-                json!({"type":"item.completed","item":{"type":"agent_message","text":"ok"}}),
-            ),
-            (
-                "claude",
-                json!({"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}),
-            ),
-            (
-                "cursor",
-                json!({"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}),
-            ),
-            ("opencode", json!({"type":"text","part":{"text":"ok"}})),
-        ] {
-            assert_eq!(
-                parse(p, &v, &mut started).messages,
-                vec![("assistant".into(), "ok".into())]
-            );
-        }
-    }
-
-    #[test]
-    fn mcp_activity_names_the_tool_once_without_storing_image_payloads() {
-        let mut started = HashSet::new();
-        let item = json!({"id":"one","type":"mcp_tool_call","server":"nac","tool":"capture_web_preview",
-            "result":{"content":[{"type":"image","data":"unused pixels"}]}});
-        let events = ["item.started", "item.completed", "item.completed"];
-        let messages: Vec<_> = events
-            .iter()
-            .map(|ty| parse("codex", &json!({"type":ty,"item":item}), &mut started).messages)
-            .collect();
-        assert_eq!(
-            messages[0],
-            vec![("tool".into(), "nac.capture_web_preview".into())]
-        );
-        assert!(messages[1].is_empty());
-        assert_eq!(messages[2], messages[0]); // A completed-only peer.
     }
 }
