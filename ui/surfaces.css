@@ -1545,9 +1545,19 @@ summary:focus-visible {
   flex: none;
   width: 16px;
 }
+.branch-results .ref-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .branch-results button small {
+  flex: none;
+  max-width: 45%;
   margin-left: auto;
   padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   border: 1px solid var(--line);
   border-radius: 7px;

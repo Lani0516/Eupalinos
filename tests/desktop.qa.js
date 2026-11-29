@@ -585,10 +585,26 @@
     const draft = "Make the sidebar easier to navigate with the keyboard.";
     text(draftBox, draft);
     await click(".branch-options");
+    const mainRow = el('[data-ref="refs/remotes/origin/main"]');
+    const localSidebar = el('[data-ref="feature/sidebar-navigation"]');
+    const sidebarRef = "refs/remotes/origin/feature/sidebar-navigation";
+    const remoteSidebar = el(`[data-ref="${sidebarRef}"]`);
     assert(
       document.activeElement === el(".branch-search input") &&
-        el('[data-ref="main"] small').textContent === "default",
-      "Branch button opens a focused picker with the default marked",
+        el(".base-trigger strong").textContent === "main" &&
+        mainRow?.querySelector(".ref-name").textContent === "main" &&
+        mainRow.querySelector("small").textContent === "default" &&
+        !el('[data-ref="main"]'),
+      "The picker focuses search and shows one main while selecting the remote default",
+    );
+    assert(
+      localSidebar?.querySelector(".ref-name").textContent ===
+        remoteSidebar?.querySelector(".ref-name").textContent &&
+        localSidebar.querySelector("small").textContent === "Local" &&
+        remoteSidebar.querySelector("small").textContent === "origin" &&
+        el('[data-ref="refs/remotes/origin/release/stable"] .ref-name')
+          .textContent === "release/stable",
+      "Remote names omit the prefix and divergent branches show their source",
     );
     await call("qa_capture", { name: "branch-picker" });
     await click('[data-ref-tab="tags"]');
@@ -648,7 +664,7 @@
       "Escape returns to the branch trigger with the workspace intact",
     );
     await click(".base-trigger");
-    text(searchBranch, "sidebar");
+    text(searchBranch, "origin/feature/sidebar");
     searchBranch.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "ArrowDown",
@@ -657,14 +673,14 @@
       }),
     );
     assert(
-      document.activeElement.dataset.ref === "feature/sidebar-navigation",
-      "Arrow keys focus a filtered branch",
+      document.activeElement.dataset.ref === sidebarRef,
+      "Searching by the full remote name still finds the shortened row",
     );
     document.activeElement.click();
     assert(
-      el('[name="base"]').value === "feature/sidebar-navigation" &&
+      el('[name="base"]').value === sidebarRef &&
         document.activeElement === el(".base-trigger"),
-      "Choosing a result sets the starting branch and restores focus",
+      "Choosing a result stores the exact remote ref and restores focus",
     );
     text(el('[name="branch"]'), "main");
     await click("#dialog [type=submit]");
@@ -685,11 +701,16 @@
     let state = await call("state");
     const root = state.roots[0].id,
       chat = state.chats[0].id;
+    const selectedRef = (await call("branches", { repo: r.id })).refs.find(
+      (ref) => ref.value === sidebarRef,
+    );
+    const { head } = await call("status", { root });
     assert(
       state.roots[0].repo === r.id &&
         state.roots[0].branch === "work/navigation" &&
-        state.roots[0].base === "feature/sidebar-navigation",
-      "Create isolated worktree from UI",
+        state.roots[0].base === sidebarRef &&
+        selectedRef.oid.startsWith(head),
+      "The worktree starts at the selected remote commit",
     );
     assert(
       el("#prompt").value === "" && !(await call("history", { chat })).length,
