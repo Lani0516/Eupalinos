@@ -349,19 +349,61 @@
       "Close settings before using the sidebar",
     );
     const toggle = '[data-action="repo-toggle"][data-id="my-workspaces"]';
+    const projects = el("#workspace-projects");
+    const layout = el("#layout");
+    function checkSizeTransition(selector, target, property, measure, name) {
+      const before = measure();
+      el(selector).click();
+      measure();
+      const animation = target
+        .getAnimations()
+        .find((a) => a.transitionProperty === property);
+      const enabled = document.documentElement.dataset.motion === "on";
+      assert(Boolean(animation) === enabled, name + " follows motion settings");
+      let middle;
+      if (animation) {
+        animation.currentTime = animation.effect.getTiming().duration / 2;
+        middle = measure();
+        animation.finish();
+      }
+      const after = measure();
+      assert(
+        (before === 0 || after === 0) &&
+          before !== after &&
+          (!animation || (middle > 0 && middle < Math.max(before, after))),
+        name + " reaches the expected size",
+      );
+    }
+    function checkPaneTransitions() {
+      for (const side of ["left", "right"]) {
+        const pane = el(`#${side}-pane`);
+        for (const opening of [false, true]) {
+          const toolbar = side === "left" && !opening ? "#chrome" : "#tabs";
+          checkSizeTransition(
+            `${toolbar} [data-action="${side}"]`,
+            layout,
+            "grid-template-columns",
+            () => pane.getBoundingClientRect().width,
+            `${opening ? "Expand" : "Collapse"} ${side} pane`,
+          );
+        }
+      }
+    }
     const addProject = el('.workspace-heading [data-action="add-project"]');
     checkUI(
       getComputedStyle(addProject).opacity === "1" &&
         getComputedStyle(addProject).pointerEvents !== "none",
       "The sidebar add-project control is visible without hovering",
     );
-    if (el("#workspace-projects").hidden) await click(toggle);
+    if (projects.inert) await click(toggle);
     await click(toggle);
     assert(
       el(toggle).getAttribute("aria-expanded") === "false" &&
-        el("#workspace-projects").hidden,
+        projects.inert &&
+        projects.getBoundingClientRect().height === 0,
       "My workspaces collapses the whole project list",
     );
+    checkPaneTransitions();
     el(toggle).focus();
     assert(
       getComputedStyle(el('.workspace-heading [data-action="add-project"]'))
@@ -400,6 +442,15 @@
     await choice(motion, "system");
     await click('[data-x="back"]');
     await until(() => el("#prompt"), "Return to chat with system transitions");
+    for (const verb of ["Collapse", "Expand"])
+      checkSizeTransition(
+        toggle,
+        projects,
+        "grid-template-rows",
+        () => projects.getBoundingClientRect().height,
+        verb + " My workspaces",
+      );
+    checkPaneTransitions();
     const paste = new DataTransfer();
     paste.setData("text/plain", "A".repeat(5001));
     el("#prompt").dispatchEvent(

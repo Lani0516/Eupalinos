@@ -10,13 +10,18 @@
   </head>
   <body>
     <div id="layout">
-      <aside id="sidebar">
-        <div id="chrome" data-tauri-drag-region></div>
-        <div id="brand" data-tauri-drag-region></div>
-        <nav id="nav"></nav>
-        <div id="workspaces"></div>
-        <footer id="sidefoot"></footer>
-      </aside>
+      <div class="side-pane" id="left-pane">
+        <aside id="sidebar">
+          <div id="chrome" data-tauri-drag-region></div>
+          <div id="brand" data-tauri-drag-region></div>
+          <nav id="nav"></nav>
+          <div id="workspaces">
+            <div class="workspace-heading"></div>
+            <div id="workspace-projects"><div></div></div>
+          </div>
+          <footer id="sidefoot"></footer>
+        </aside>
+      </div>
       <div class="divider" id="split-left"></div>
       <main id="center">
         <header id="tabs" data-tauri-drag-region></header>
@@ -24,16 +29,18 @@
         <div id="composer"></div>
       </main>
       <div class="divider" id="split-right"></div>
-      <aside id="inspector">
-        <header id="githead"></header>
-        <nav id="inspect-tabs"></nav>
-        <div id="inspect-content"></div>
-        <div id="term-resize"></div>
-        <section id="dock">
-          <header id="dockhead"></header>
-          <div id="dockbody"></div>
-        </section>
-      </aside>
+      <div class="side-pane" id="right-pane">
+        <aside id="inspector">
+          <header id="githead"></header>
+          <nav id="inspect-tabs"></nav>
+          <div id="inspect-content"></div>
+          <div id="term-resize"></div>
+          <section id="dock">
+            <header id="dockhead"></header>
+            <div id="dockbody"></div>
+          </section>
+        </aside>
+      </div>
     </div>
     <section id="experience" hidden aria-label="Preferences"></section>
     <dialog id="dialog"></dialog>
