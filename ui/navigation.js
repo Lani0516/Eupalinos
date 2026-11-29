@@ -5,6 +5,9 @@ let collapsed = new Set(
     JSON.parse(localStorage.getItem("collapsed-repositories") || "[]"),
   ),
   dragId = null;
+const projects = $("#workspace-projects");
+projects.inert = collapsed.has("my-workspaces");
+
 export function toggleGroup(id) {
   if (collapsed.has(id)) collapsed.delete(id);
   else collapsed.add(id);
@@ -12,6 +15,10 @@ export function toggleGroup(id) {
     "collapsed-repositories",
     JSON.stringify([...collapsed]),
   );
+  if (id === "my-workspaces") {
+    projects.inert = collapsed.has(id);
+    $(".workspace-disclosure").setAttribute("aria-expanded", !projects.inert);
+  }
 }
 export function showProject(group) {
   for (const id of ["my-workspaces", group])
@@ -19,7 +26,12 @@ export function showProject(group) {
 }
 export function drawSidebar(s, back, forward, saveOrder) {
   $("#chrome").innerHTML =
-    button("left", "PanelLeft", t("Toggle sidebar")) +
+    button(
+      "left",
+      "PanelLeft",
+      t("Toggle sidebar"),
+      'aria-controls="sidebar" aria-expanded="true"',
+    ) +
     `<span>${button("back", "ArrowLeft", L("Go back", "上一步"), back ? "" : "disabled")}${button("forward", "ArrowRight", L("Go forward", "下一步"), forward ? "" : "disabled")}</span>`;
   $("#brand").innerHTML =
     `<button class="machine" data-action="machine">${portrait(identity().profile?.avatar, machineName(), "Monitor")}<b>${esc(machineName())}</b>${icon("ChevronDown", 13)}</button><span class="machine-tools">${button("search", "Search", t("Search"))}</span>`;
@@ -84,8 +96,9 @@ export function drawSidebar(s, back, forward, saveOrder) {
   if (!s.repos.length && !items.length)
     html += `<p class="empty-projects">${L("No projects yet", "尚無專案")}</p>`;
   const list = $("#workspaces");
-  const expanded = !collapsed.has("my-workspaces");
-  list.innerHTML = `<div class="workspace-heading"><button class="workspace-disclosure" data-action="repo-toggle" data-id="my-workspaces" aria-controls="workspace-projects" aria-expanded="${expanded}">${icon(expanded ? "ChevronDown" : "ChevronRight", 13)}${t("My workspaces")}</button>${button("add-project", "Plus", t("Add project"))}</div><div id="workspace-projects" ${expanded ? "" : "hidden"}>${html}</div>`;
+  $(".workspace-heading").innerHTML =
+    `<button class="workspace-disclosure" data-action="repo-toggle" data-id="my-workspaces" aria-controls="workspace-projects" aria-expanded="${!projects.inert}">${icon("ChevronRight", 13)}${t("My workspaces")}</button>${button("add-project", "Plus", t("Add project"))}`;
+  projects.firstElementChild.innerHTML = html;
   list.ondragstart = (e) => {
     dragId = e.target.closest('[draggable="true"]')?.dataset.id;
     if (dragId) e.dataTransfer.setData("text/plain", dragId);

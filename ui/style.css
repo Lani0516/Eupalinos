@@ -19,6 +19,8 @@
   --right: 308px;
   --dock: 38%;
   --window-control-gutter: 82px;
+  --pane-duration: 180ms;
+  --pane-transition: var(--pane-duration) cubic-bezier(0.2, 0.75, 0.25, 1);
   font:
     13px/1.45 -apple-system,
     BlinkMacSystemFont,
@@ -109,21 +111,44 @@ svg {
   background: #95826866;
 }
 #layout {
+  --sidebar-width: var(--left);
+  --inspector-width: var(--right);
   display: grid;
-  grid-template-columns: var(--left) 1px minmax(0, 1fr) 1px var(--right);
+  grid-template-columns:
+    var(--left-column, var(--sidebar-width)) var(--left-divider, 1px)
+    minmax(0, 1fr) var(--right-divider, 1px)
+    var(--right-column, var(--inspector-width));
 }
 #layout.hide-left {
-  grid-template-columns: 0 0 minmax(0, 1fr) 1px var(--right);
+  --left-column: 0px;
+  --left-divider: 0px;
 }
 #layout.hide-right {
-  grid-template-columns: var(--left) 1px minmax(0, 1fr) 0 0;
+  --right-column: 0px;
+  --right-divider: 0px;
 }
-#layout.hide-left.hide-right {
-  grid-template-columns: 0 0 minmax(0, 1fr) 0 0;
+.side-pane {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
-.hide-left #sidebar,
-.hide-right #inspector {
+#right-pane {
+  justify-content: flex-end;
+}
+.hide-left #left-pane,
+.hide-right #right-pane {
   visibility: hidden;
+}
+.hide-left #split-left,
+.hide-right #split-right {
+  pointer-events: none;
+}
+:root[data-motion="on"] #layout:not(.resizing) {
+  transition: grid-template-columns var(--pane-transition);
+}
+:root[data-motion="on"] :is(.hide-left #left-pane, .hide-right #right-pane) {
+  transition: visibility 0s var(--pane-duration);
 }
 .hide-left #tabs {
   padding-left: var(--window-control-gutter);
@@ -150,7 +175,11 @@ svg {
   overflow: hidden;
 }
 #sidebar {
+  flex: 0 0 var(--sidebar-width);
   background: var(--side);
+}
+#inspector {
+  flex: 0 0 var(--inspector-width);
 }
 #chrome,
 #tabs,

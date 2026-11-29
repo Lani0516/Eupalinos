@@ -153,7 +153,7 @@ async function navigate(space, root, chat, rememberHistory = true) {
   if (S.root?.kind === "ssh") {
     S.screen = "remote";
     S.panel = "files";
-    $("#layout").classList.remove("hide-right");
+    setPaneHidden("right", false);
   } else if (S.panel === "files") {
     S.panel = "changes";
   }
@@ -210,13 +210,18 @@ function homePage() {
   $("#view").innerHTML =
     `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to NAC")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${L("Choose a local repository or a folder on an SSH host.", "選擇本機儲存庫或 SSH 主機上的資料夾。")}</p><div class="home-actions"><button class="primary" data-action="add-project">${icon("Plus")}${t("Add project")}</button></div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${r.id}"`)).join("")}${row("add-project", "Plus", "Add project")}` : ""}</div>`;
 }
+function setPaneHidden(side, hidden) {
+  $("#layout").classList.toggle(`hide-${side}`, hidden);
+  $(`#${side}-pane`).inert = hidden;
+}
 function tabs() {
   const chats = S.chats.filter((c) => c.root === S.root?.id);
   const toolbar = $("#tabs"),
     previous = toolbar.querySelector(".tab-strip"),
     scroll = previous?.scrollLeft || 0,
-    previousChat = previous?.querySelector(".on")?.dataset.id;
-  toolbar.innerHTML = `${$("#layout").classList.contains("hide-left") ? button("left", "PanelLeft", "Show sidebar") : ""}<button class="tab-context" data-action="${S.space ? "workspace-menu" : "home"}">${S.space ? logo(true) : icon("House", 14)}<span>${esc(S.space?.name || t(S.archive ? "Archive" : "Home"))}</span></button>${S.chat ? `<div class="tab-strip">${chats.map((c) => `<button class="tab ${c.id === S.chat?.id && S.screen === "chat" ? "on" : ""}" data-action="switch-chat" data-id="${c.id}" title="${esc(c.name)}">${esc(c.name === "New chat" ? t("New chat") : c.name)}</button>`).join("")}</div>${button("newchat", "Plus", "New chat")}` : ""}<span class="spacer" data-tauri-drag-region></span>${S.root ? (S.root.kind === "ssh" ? "" : button("checkpoints", "History", "Workspace history")) + button("workspace-menu", "Ellipsis", "Workspace options") : ""}${button("right", "PanelRight", "Toggle inspector")}`;
+    previousChat = previous?.querySelector(".on")?.dataset.id,
+    layout = $("#layout").classList;
+  toolbar.innerHTML = `${layout.contains("hide-left") ? button("left", "PanelLeft", "Show sidebar", 'aria-controls="sidebar" aria-expanded="false"') : ""}<button class="tab-context" data-action="${S.space ? "workspace-menu" : "home"}">${S.space ? logo(true) : icon("House", 14)}<span>${esc(S.space?.name || t(S.archive ? "Archive" : "Home"))}</span></button>${S.chat ? `<div class="tab-strip">${chats.map((c) => `<button class="tab ${c.id === S.chat?.id && S.screen === "chat" ? "on" : ""}" data-action="switch-chat" data-id="${c.id}" title="${esc(c.name)}">${esc(c.name === "New chat" ? t("New chat") : c.name)}</button>`).join("")}</div>${button("newchat", "Plus", "New chat")}` : ""}<span class="spacer" data-tauri-drag-region></span>${S.root ? (S.root.kind === "ssh" ? "" : button("checkpoints", "History", "Workspace history")) + button("workspace-menu", "Ellipsis", "Workspace options") : ""}${button("right", "PanelRight", "Toggle inspector", `aria-controls="inspector" aria-expanded="${!layout.contains("hide-right")}"`)}`;
   const strip = toolbar.querySelector(".tab-strip");
   if (!strip) return;
   strip.scrollLeft = scroll;
@@ -1018,13 +1023,17 @@ async function act(a, el) {
       return;
     case "left":
     case "right": {
-      const hide = $("#layout").classList.toggle("hide-" + a);
+      const pane = $(`#${a}-pane`);
+      const hide = !pane.inert;
+      const focused = document.activeElement;
+      const restoreFocus = focused === el || (hide && pane.contains(focused));
+      setPaneHidden(a, hide);
       setLocal("hide-" + a, hide ? "1" : "0");
-      if (!hide) {
-        if (a === "left") animatePaneIn($("#sidebar"), "translateX(-8px)");
-        else animatePaneIn($("#inspector"), "translateX(8px)");
-      }
       tabs();
+      if (restoreFocus) {
+        const toolbar = a === "left" && !hide ? "#chrome" : "#tabs";
+        $(`${toolbar} [data-action="${a}"]`).focus({ preventScroll: true });
+      }
       return;
     }
     case "workspace-menu":
@@ -1082,8 +1091,8 @@ async function act(a, el) {
       );
     case "repo-toggle":
       toggleGroup(id);
-      sidebar();
       if (id === "my-workspaces") $('[data-id="my-workspaces"]').focus();
+      else sidebar();
       return;
     case "help":
       return settings("shortcuts");
@@ -1511,12 +1520,15 @@ function divider(id, css, key, measure, min, max) {
     e.preventDefault();
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
+    const layout = handle.matches(".divider") ? $("#layout") : null;
+    layout?.classList.add("resizing");
     const move = (e) => {
       const val = Math.round(Math.max(min, Math.min(max, measure(e))));
       document.documentElement.style.setProperty(css, val + "px");
       setLocal(key, val);
     };
     const done = () => {
+      layout?.classList.remove("resizing");
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("lostpointercapture", done);
     };
@@ -1526,7 +1538,7 @@ function divider(id, css, key, measure, min, max) {
 }
 async function boot() {
   for (const a of ["left", "right"])
-    if (getLocal("hide-" + a) === "1") $("#layout").classList.add("hide-" + a);
+    setPaneHidden(a, getLocal("hide-" + a) === "1");
   divider("#split-left", "--left", "leftSize", (e) => e.clientX, 165, 345);
   divider(
     "#split-right",
