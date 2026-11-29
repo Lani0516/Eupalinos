@@ -118,6 +118,12 @@ impl Terminals {
     pub fn shutdown(&self) {
         self.0.lock().unwrap().clear()
     }
+    pub fn close_running_roots(&self, roots: &[String]) {
+        self.0
+            .lock()
+            .unwrap()
+            .retain(|_, t| !roots.contains(&t.root) || t.buffer.lock().unwrap().exit.is_some());
+    }
     pub fn new_terminal(
         self: &Arc<Self>,
         app: &AppHandle,

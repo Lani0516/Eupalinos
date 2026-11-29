@@ -24,6 +24,14 @@ export function showProject(group) {
   for (const id of ["my-workspaces", group])
     if (collapsed.has(id)) toggleGroup(id);
 }
+export function syncHint(local) {
+  return local
+    ? L(
+        "Local changes or unpublished work · Close workspace",
+        "有本機修改或尚未推送的工作 · 關閉工作區",
+      )
+    : L("Close workspace", "關閉工作區");
+}
 export function drawSidebar(s, back, forward, saveOrder) {
   $("#chrome").innerHTML =
     button(
@@ -37,7 +45,7 @@ export function drawSidebar(s, back, forward, saveOrder) {
     `<button class="machine" data-action="machine">${portrait(identity().profile?.avatar, machineName(), "Monitor")}<b>${esc(machineName())}</b>${icon("ChevronDown", 13)}</button><span class="machine-tools">${button("search", "Search", t("Search"))}</span>`;
   $("#nav").innerHTML =
     row("home", "House", t("Home")) +
-    row("create", "Plus", t("Create"), "<kbd>⌘N</kbd>");
+    row("create", "Plus", t("New workspace"), "<kbd>⌘N</kbd>");
   let order = [];
   try {
     order = JSON.parse(s.settings.space_order || "[]");
@@ -54,7 +62,12 @@ export function drawSidebar(s, back, forward, saveOrder) {
     const live = s.chats.some(
       (c) => roots.includes(c.root) && s.active.includes(c.id),
     );
-    return `<button class="space-row ${s.space?.id === w.id ? "selected" : ""}" data-action="space" data-id="${w.id}" draggable="${s.settings.manual_order === "on"}" title="${esc(w.name)}"><i class="space-dots ${live ? "working" : ""}"></i><span>${esc(w.name)}</span></button>`;
+    const open = `<button class="space-row ${s.space?.id === w.id ? "selected" : ""}" data-action="space" data-id="${w.id}" draggable="${s.settings.manual_order === "on"}" title="${esc(w.name)}"><i class="space-dots ${live ? "working" : ""}"></i><span>${esc(w.name)}</span></button>`;
+    if (!s.roots.some((r) => r.space === w.id && r.kind === "local"))
+      return open;
+    const local = s.syncSignals[w.id] === true,
+      hint = syncHint(local);
+    return `<div class="space-entry">${open}<button class="space-close" type="button" data-action="workspace-close" data-id="${esc(w.id)}" data-local="${local}" title="${esc(hint)}" aria-label="${esc(w.name + " · " + hint)}"><i aria-hidden="true"></i>${icon("Archive", 14)}</button></div>`;
   };
   const heading = (label) => `<div class="group-title">${esc(label)}</div>`;
   const section = (id, title, mark, rows, create, attrs = "") =>
@@ -98,7 +111,22 @@ export function drawSidebar(s, back, forward, saveOrder) {
   const list = $("#workspaces");
   $(".workspace-heading").innerHTML =
     `<button class="workspace-disclosure" data-action="repo-toggle" data-id="my-workspaces" aria-controls="workspace-projects" aria-expanded="${!projects.inert}">${icon("ChevronRight", 13)}${t("My workspaces")}</button>${button("add-project", "Plus", t("Add project"))}`;
+  const focused = projects.contains(document.activeElement)
+    ? document.activeElement
+    : null;
+  const group = focused?.closest(".repo-group")?.querySelector(".repo-toggle")
+    ?.dataset.id;
   projects.firstElementChild.innerHTML = html;
+  if (focused?.dataset.id) {
+    const replacement = [...projects.querySelectorAll("button[data-id]")].find(
+      (b) =>
+        b.dataset.action === focused.dataset.action &&
+        b.dataset.id === focused.dataset.id &&
+        b.closest(".repo-group")?.querySelector(".repo-toggle")?.dataset.id ===
+          group,
+    );
+    replacement?.focus({ preventScroll: true });
+  }
   list.ondragstart = (e) => {
     dragId = e.target.closest('[draggable="true"]')?.dataset.id;
     if (dragId) e.dataTransfer.setData("text/plain", dragId);

@@ -5,6 +5,10 @@ mkdir -p .context
 qa_dir="$(mktemp -d "$PWD/.context/desktop-qa.XXXXXX")"
 printf '%s\n' "$qa_dir" > .context/last-qa-path
 git init -q -b main "$qa_dir/fixture"
+git -C "$qa_dir/fixture" config user.name Fixture
+git -C "$qa_dir/fixture" config user.email fixture@localhost
+git -C "$qa_dir/fixture" config commit.gpgsign false
+git -C "$qa_dir/fixture" config core.hooksPath /dev/null
 mkdir -p "$qa_dir/fixture/src"
 echo 'export const activeWorkspace = "first";' > "$qa_dir/fixture/src/navigation.ts"
 cp tests/serve-workspace-preview.py "$qa_dir/fixture/"
@@ -17,6 +21,18 @@ HTML
 echo 'WORKSPACE_MCP_QA_MARKER=desktop-env-ok' > "$qa_dir/mcp.env"
 git -C "$qa_dir/fixture" add .
 git -C "$qa_dir/fixture" -c user.name=Fixture -c user.email=fixture@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm "Initial fixture"
+git clone -q --local "$qa_dir/fixture" "$qa_dir/demo-library"
+git clone -q --local --bare "$qa_dir/fixture" "$qa_dir/origin.git"
+cat > "$qa_dir/demo-library/CONTRIBUTING.md" <<'GUIDE'
+## Branch naming
+Use `topic/<slug>` for new workspaces and `fix/<description>` for fixes.
+Base branch: `integration`
+GUIDE
+git -C "$qa_dir/demo-library" branch integration
+git -C "$qa_dir/demo-library" branch topic/keyboard-navigation
+git -C "$qa_dir/fixture" branch feature/sidebar-navigation
+git -C "$qa_dir/fixture" branch release/preview
+git -C "$qa_dir/fixture" tag release/preview
 project="$qa_dir/picker-home/Projects/remote folder's project"
 mkdir -p "$project/src"
 cat > "$project/src/workspace.ts" <<'SOURCE'
@@ -49,10 +65,15 @@ git -C "$qa_dir/fixture" remote add origin https://github.com/other-owner/fixtur
 # A separate bundle name and ID isolate both SQLite and the WKWebView data store.
 npx --no-install tauri build --bundles app --features desktop-qa --config '{"identifier":"dev.nac.qa","productName":"NAC QA","plugins":{"updater":{"endpoints":[]}}}'
 qa_app="$PWD/src-tauri/target/release/bundle/macos/NAC QA.app"
-qa_binary=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$qa_app/Contents/Info.plist")
-qa_exec="$qa_app/Contents/MacOS/$qa_binary"
 qa_pid=""
-finish(){ if [[ -n "$qa_pid" ]]; then kill "$qa_pid" 2>/dev/null || true; fi; }
+finish(){
+    if [[ -n "$qa_pid" ]]; then
+        local app_pid
+        app_pid="$(/usr/sbin/lsof -t "$qa_dir/app.lock" 2>/dev/null || true)"
+        if [[ -n "$app_pid" ]]; then kill "$app_pid" 2>/dev/null || true; fi
+        kill "$qa_pid" 2>/dev/null || true
+    fi
+}
 python3 tests/loopback-ssh.py "$qa_dir" >"$qa_dir/ssh.log" 2>&1 &
 sshd_pid=$!
 cleanup(){ finish; kill "$sshd_pid" 2>/dev/null || true; rm -f "$qa_dir/client-key" "$qa_dir/host-key"; }
@@ -64,9 +85,10 @@ quit_app(){
 }
 trap cleanup EXIT
 launch(){
-    NAC_DATA_DIR="$qa_dir" "$qa_exec" >"$qa_dir/stderr.log" 2>&1 &
+    # WKWebView needs a foreground window for animation frames and keyboard focus.
+    open -n -W --env NAC_DATA_DIR="$qa_dir" --stdout "$qa_dir/stdout.log" --stderr "$qa_dir/stderr.log" "$qa_app" &
     qa_pid=$!
-    for ((i=0;i<400;i++)); do
+    for ((i=0;i<900;i++)); do
         [[ -e "$qa_dir/result.json" ]] && break
         sleep .1
     done
@@ -74,7 +96,7 @@ launch(){
     python3 -c 'import json,sys;sys.exit(not json.load(open(sys.argv[1]))["ok"])' "$qa_dir/result.json"
 }
 launch
-for shot in local-workspace remote-project settings-general first-run composer workspace-tools-chat workspace-tools-preview project-hosts project-folders; do
+for shot in local-workspace remote-project settings-general first-run composer workspace-tools-chat workspace-tools-preview project-hosts project-folders workspace-create branch-picker workspace-close settings-appearance settings-shortcuts settings-agents settings-usage empty-chat; do
     for ((i=0;i<60;i++)); do [[ -s "$qa_dir/$shot.png" ]] && break; sleep .1; done
     test -s "$qa_dir/$shot.png"
     cp "$qa_dir/$shot.png" ".context/$shot.png"

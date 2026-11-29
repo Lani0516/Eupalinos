@@ -60,6 +60,8 @@ pub fn init(dir: &Path) -> Result<()> {
     CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,space TEXT REFERENCES spaces(id),repo TEXT REFERENCES repos(id),path TEXT NOT NULL UNIQUE,branch TEXT NOT NULL,base TEXT NOT NULL,UNIQUE(space,repo));
     CREATE TABLE IF NOT EXISTS remote_roots(id TEXT PRIMARY KEY,space TEXT UNIQUE REFERENCES spaces(id),host TEXT NOT NULL,path TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),name TEXT NOT NULL,provider TEXT DEFAULT 'codex',remote_id TEXT,created INTEGER DEFAULT(unixepoch()));
+    CREATE TABLE IF NOT EXISTS workspace_naming(root TEXT PRIMARY KEY REFERENCES roots(id),chat TEXT NOT NULL REFERENCES chats(id),need_title INTEGER NOT NULL,need_branch INTEGER NOT NULL,proposal TEXT,session TEXT);
+    CREATE TABLE IF NOT EXISTS archived_checkouts(root TEXT PRIMARY KEY REFERENCES roots(id),record TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY,chat TEXT REFERENCES chats(id),role TEXT NOT NULL,body TEXT NOT NULL,created INTEGER DEFAULT(unixepoch()));
     CREATE INDEX IF NOT EXISTS msg_chat ON messages(chat,seq);
     CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY,root TEXT REFERENCES roots(id),kind TEXT NOT NULL,path TEXT DEFAULT '',line INTEGER DEFAULT 0,body TEXT NOT NULL,done INTEGER DEFAULT 0);
@@ -193,7 +195,7 @@ pub fn dispatch(db: &Connection, op: &str, v: &Value) -> Result<Value> {
         "state" => Ok(json!({
             "repos":rows(db,"SELECT * FROM repos ORDER BY name",[])?,
             "spaces":rows(db,"SELECT * FROM spaces ORDER BY pinned DESC,created DESC,rowid DESC",[])?,
-            "roots":rows(db,"SELECT id,space,repo,path,branch,base,'local' AS kind,NULL AS host FROM roots UNION ALL SELECT id,space,NULL,path,'','','ssh',host FROM remote_roots",[])?,
+            "roots":rows(db,"SELECT id,space,repo,path,branch,base,'local' AS kind,NULL AS host,EXISTS(SELECT 1 FROM workspace_naming WHERE root=roots.id) AS naming FROM roots UNION ALL SELECT id,space,NULL,path,'','','ssh',host,0 FROM remote_roots",[])?,
             "chats":rows(db,"SELECT id,root,name,provider FROM chats ORDER BY rowid",[])?,
             "repoPrefs":rows(db,"SELECT * FROM repo_prefs",[])?,
             "settings":rows(db,"SELECT * FROM settings",[])?

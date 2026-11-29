@@ -4,7 +4,7 @@ import { mkdir, copyFile, readdir, unlink } from "node:fs/promises";
 await mkdir("dist", { recursive: true });
 for (const name of await readdir("dist")) {
   if (
-    /^(chunk|markdown|terminal|settings|project-picker)-[A-Z0-9]+\.js$/.test(
+    /^(chunk|markdown|terminal|settings|project-picker|workspace-form|workspace-close)-[A-Z0-9]+\.js$/.test(
       name,
     )
   )

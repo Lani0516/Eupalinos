@@ -1,3 +1,4 @@
+mod naming;
 use crate::db::{self, arg, err, Result};
 use serde_json::{json, Value};
 use std::{
@@ -6,7 +7,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
     time::Duration,
@@ -213,33 +214,42 @@ fn cli_args(
     a
 }
 #[derive(Default)]
-pub struct Jobs(Mutex<HashMap<String, Option<i32>>>);
+struct Job {
+    pid: Option<i32>,
+    cancelled: bool,
+}
+#[derive(Default)]
+pub struct Jobs(Mutex<HashMap<String, Job>>);
 impl Jobs {
     pub fn active(&self) -> Vec<String> {
         self.0.lock().unwrap().keys().cloned().collect()
     }
+    fn spawn(&self, key: &str, cmd: &mut Command) -> Result<Child> {
+        let mut jobs = self.0.lock().unwrap();
+        let job = jobs.get_mut(key).ok_or("Chat is closed")?;
+        if job.cancelled {
+            return Err("Cancelled".into());
+        }
+        let child = cmd.spawn().map_err(err)?;
+        job.pid = Some(child.id() as i32);
+        Ok(child)
+    }
     pub fn cancel(self: &Arc<Self>, key: &str) -> Result<()> {
         let pid = {
             let mut map = self.0.lock().unwrap();
-            match map.get_mut(key) {
-                Some(slot) => match *slot {
-                    Some(p) if p > 0 => {
-                        unsafe { libc::kill(-p, libc::SIGTERM) };
-                        p
-                    }
-                    _ => {
-                        *slot = Some(-1);
-                        return Ok(());
-                    }
-                },
-                None => return Ok(()),
-            }
+            let Some(job) = map.get_mut(key) else {
+                return Ok(());
+            };
+            job.cancelled = true;
+            let Some(pid) = job.pid else { return Ok(()) };
+            unsafe { libc::kill(-pid, libc::SIGTERM) };
+            pid
         };
         let jobs = self.clone();
         let key = key.to_owned();
         thread::spawn(move || {
             thread::sleep(Duration::from_secs(2));
-            if jobs.0.lock().unwrap().get(&key) == Some(&Some(pid)) {
+            if jobs.0.lock().unwrap().get(&key).and_then(|j| j.pid) == Some(pid) {
                 unsafe { libc::kill(-pid, libc::SIGKILL) };
             }
         });
@@ -251,8 +261,11 @@ impl Jobs {
             .0
             .lock()
             .unwrap()
-            .iter()
-            .filter_map(|(key, pid)| pid.filter(|p| *p > 0).map(|p| (key.clone(), p)))
+            .iter_mut()
+            .filter_map(|(key, job)| {
+                job.cancelled = true;
+                job.pid.map(|p| (key.clone(), p))
+            })
             .collect();
         for (_, pid) in &active {
             unsafe {
@@ -262,7 +275,7 @@ impl Jobs {
         for _ in 0..20 {
             if active
                 .iter()
-                .all(|(key, pid)| self.0.lock().unwrap().get(key) != Some(&Some(*pid)))
+                .all(|(key, pid)| self.0.lock().unwrap().get(key).and_then(|j| j.pid) != Some(*pid))
             {
                 return;
             }
@@ -270,7 +283,7 @@ impl Jobs {
         }
         let jobs = self.0.lock().unwrap();
         for (key, pid) in active {
-            if jobs.get(&key) == Some(&Some(pid)) {
+            if jobs.get(&key).and_then(|j| j.pid) == Some(pid) {
                 unsafe {
                     libc::kill(-pid, libc::SIGKILL);
                 }
@@ -355,14 +368,79 @@ fn parse(provider: &str, v: &Value, started_tools: &mut HashSet<String>) -> Pars
 fn notify(app: &AppHandle, chat: &str) {
     let _ = app.emit("chat-changed", chat);
 }
-pub fn start(app: AppHandle, data: PathBuf, jobs: Arc<Jobs>, v: &Value) -> Result<Value> {
+fn cli_command(exe: &Path, dir: &Path, db: &rusqlite::Connection, root: &str) -> Result<Command> {
+    let mut c = Command::new(exe);
+    c.envs(db::workspace_environment(db, root)?)
+        .current_dir(dir)
+        .process_group(0)
+        .env("PATH", search_path())
+        .env_remove("CLAUDECODE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    Ok(c)
+}
+fn write_prompt(child: &mut Child, provider: &str, prompt: &str) {
+    let input = child.stdin.take();
+    if matches!(provider, "codex" | "claude") {
+        let prompt = prompt.to_owned();
+        thread::spawn(move || {
+            if let Some(mut input) = input {
+                let _ = input.write_all(prompt.as_bytes());
+            }
+        });
+    }
+}
+fn error_tail(stderr: impl Read) -> String {
+    let mut r = BufReader::new(stderr);
+    let mut tail = Vec::new();
+    let mut b = [0; 2048];
+    while let Ok(n) = r.read(&mut b) {
+        if n == 0 {
+            break;
+        }
+        tail.extend_from_slice(&b[..n]);
+        if tail.len() > 8192 {
+            tail.drain(..tail.len() - 8192);
+        }
+    }
+    String::from_utf8_lossy(&tail).trim().to_owned()
+}
+fn protocol_lines(stdout: impl Read, mut consume: impl FnMut(Value)) {
+    let mut r = BufReader::new(stdout);
+    let mut b = Vec::new();
+    let mut oversized = false;
+    while let Ok(n) = (&mut r).take(1024 * 1024).read_until(b'\n', &mut b) {
+        if n == 0 {
+            break;
+        }
+        if n == 1024 * 1024 && b.last() != Some(&b'\n') {
+            oversized = true;
+        } else if oversized {
+            oversized = false;
+        } else if let Ok(v) = serde_json::from_slice(&b) {
+            consume(v);
+        }
+        b.clear();
+    }
+}
+fn valid_session(s: &str) -> bool {
+    !s.is_empty() && s.len() < 256 && !s.starts_with('-') && !s.chars().any(char::is_control)
+}
+pub fn start(
+    app: AppHandle,
+    data: PathBuf,
+    jobs: Arc<Jobs>,
+    v: &Value,
+    after_naming: impl FnOnce(&rusqlite::Connection, &str) -> Result<Option<Value>>,
+) -> Result<Value> {
     let key = arg(v, "chat")?.to_owned();
     let prompt = arg(v, "prompt")?.to_owned();
     if prompt.len() > 96 * 1024 {
         return Err("The prompt exceeds 96 KiB".into());
     }
-    let db = db::open(&data)?;
-    let (root, provider, resume) = db::chat(&db, &key)?;
+    let mut db = db::open(&data)?;
+    let (root, provider, mut resume) = db::chat(&db, &key)?;
     let dir = db::root(&db, &root)?;
     let exe = executable(&db, &provider)?;
     {
@@ -370,11 +448,36 @@ pub fn start(app: AppHandle, data: PathBuf, jobs: Arc<Jobs>, v: &Value) -> Resul
         if m.contains_key(&key) {
             return Err("This chat is already running".into());
         }
-        m.insert(key.clone(), None);
+        m.insert(key.clone(), Job::default());
     }
     let launch = (|| {
-        crate::git::checkpoint(&db, &root, &key, &dir)?;
         let model = v["model"].as_str().unwrap_or("");
+        if let Some(request) = crate::git::naming_request(&db, &root, &key, &prompt)? {
+            notify(&app, &key);
+            if let Some(saved) = &request.saved_session {
+                crate::git::finish_names(&mut db, &root, &key, &request, None)?;
+                resume = Some(saved.clone());
+            } else {
+                let (names, session) = naming::run(
+                    cli_command(&exe, &dir, &db, &root)?,
+                    &jobs,
+                    &key,
+                    &provider,
+                    model,
+                    &request.instruction,
+                    &db,
+                )?;
+                crate::git::finish_names(&mut db, &root, &key, &request, Some((&names, &session)))?;
+                resume = Some(session);
+            }
+            let setup = after_naming(&db, &root);
+            let _ = app.emit(
+                "workspace-named",
+                json!({"root":root,"setup":setup.as_ref().ok().and_then(|v|v.as_ref())}),
+            );
+            setup?;
+        }
+        crate::git::checkpoint(&db, &root, &key, &dir)?;
         let effort = v["effort"].as_str().unwrap_or("");
         let plan = v["plan"].as_bool().unwrap_or(false);
         let mut args = cli_args(&provider, resume.as_deref(), model, plan, effort, &prompt);
@@ -418,24 +521,10 @@ pub fn start(app: AppHandle, data: PathBuf, jobs: Arc<Jobs>, v: &Value) -> Resul
                 );
             }
         }
-        let mut c = Command::new(exe);
-        c.envs(db::workspace_environment(&db, &root)?);
+        let mut c = cli_command(&exe, &dir, &db, &root)?;
         crate::workspace_tools::configure(&mut c, &provider, &data, &root, plan)?;
-        c.args(args)
-            .current_dir(&dir)
-            .process_group(0)
-            .env("PATH", search_path())
-            .env_remove("CLAUDECODE");
-        c.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut guard = jobs.0.lock().unwrap();
-        if guard.get(&key) == Some(&Some(-1)) {
-            return Err("Cancelled".into());
-        }
-        let mut child = c.spawn().map_err(err)?;
-        guard.insert(key.clone(), Some(child.id() as i32));
-        drop(guard);
+        c.args(args);
+        let mut child = jobs.spawn(&key, &mut c)?;
         let save = (|| {
             let tx = db.unchecked_transaction().map_err(err)?;
             db::add_message(&tx, &key, "user", &prompt)?;
@@ -466,83 +555,43 @@ pub fn start(app: AppHandle, data: PathBuf, jobs: Arc<Jobs>, v: &Value) -> Resul
         Ok(c) => c,
         Err(e) => {
             jobs.0.lock().unwrap().remove(&key);
+            notify(&app, &key);
             return Err(e);
         }
     };
-    let stdin = child.stdin.take();
+    write_prompt(&mut child, &provider, &prompt);
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let use_stdin = matches!(provider.as_str(), "codex" | "claude");
-    thread::spawn(move || {
-        if use_stdin {
-            if let Some(mut pipe) = stdin {
-                let _ = pipe.write_all(prompt.as_bytes());
-            }
-        }
-    });
     notify(&app, &key);
     thread::spawn(move || {
-        let errors = thread::spawn(move || {
-            let mut r = BufReader::new(stderr);
-            let mut tail = Vec::new();
-            let mut b = [0; 2048];
-            while let Ok(n) = r.read(&mut b) {
-                if n == 0 {
-                    break;
-                }
-                tail.extend_from_slice(&b[..n]);
-                if tail.len() > 8192 {
-                    tail.drain(..tail.len() - 8192);
-                }
-            }
-            String::from_utf8_lossy(&tail).trim().to_owned()
-        });
-        let mut r = BufReader::new(stdout);
-        let mut b = Vec::new();
+        let errors = thread::spawn(move || error_tail(stderr));
         let mut spoke = false;
-        let mut oversized = false;
         let mut started_tools = HashSet::new();
-        while let Ok(n) = (&mut r).take(1024 * 1024).read_until(b'\n', &mut b) {
-            if n == 0 {
-                break;
+        protocol_lines(stdout, |v| {
+            crate::preferences::record_usage(&db, &key, &provider, &v);
+            let e = parse(&provider, &v, &mut started_tools);
+            if let Some(session) = e.session.filter(|s| valid_session(s)) {
+                let _ = db.execute(
+                    "UPDATE chats SET remote_id=? WHERE id=?",
+                    rusqlite::params![session, key],
+                );
             }
-            if b.last() != Some(&b'\n') && n == 1024 * 1024 {
-                oversized = true;
-                b.clear();
-                continue;
-            }
-            if oversized {
-                oversized = false;
-                b.clear();
-                continue;
-            }
-            if let Ok(v) = serde_json::from_slice::<Value>(&b) {
-                crate::preferences::record_usage(&db, &key, &provider, &v);
-                let e = parse(&provider, &v, &mut started_tools);
-                if let Some(session) = e.session.filter(|s| !s.starts_with('-') && s.len() < 256) {
-                    let _ = db.execute(
-                        "UPDATE chats SET remote_id=? WHERE id=?",
-                        rusqlite::params![session, key],
-                    );
+            let mut messages = e.messages;
+            if !spoke && v["type"] == "result" && v["is_error"] != true {
+                if let Some(text) = v["result"].as_str() {
+                    messages.push(("assistant".into(), text.into()))
                 }
-                let mut messages = e.messages;
-                if !spoke && v["type"] == "result" && v["is_error"] != true {
-                    if let Some(text) = v["result"].as_str() {
-                        messages.push(("assistant".into(), text.into()))
+            }
+            if !messages.is_empty() {
+                for (role, text) in messages {
+                    if role == "assistant" || role == "error" {
+                        spoke = true
                     }
+                    let _ = db::add_message(&db, &key, &role, &text);
                 }
-                if !messages.is_empty() {
-                    for (role, text) in messages {
-                        if role == "assistant" || role == "error" {
-                            spoke = true
-                        }
-                        let _ = db::add_message(&db, &key, &role, &text);
-                    }
-                    notify(&app, &key)
-                }
+                notify(&app, &key)
             }
-            b.clear();
-        }
+        });
         let exit = child.wait();
         let diagnostic = errors.join().unwrap_or_default();
         if !exit.as_ref().is_ok_and(|s| s.success()) || !spoke {

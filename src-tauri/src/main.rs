@@ -26,8 +26,39 @@ struct Runtime {
     sockets: remote::Sockets,
     watcher: Arc<watcher::ActiveWatcher>,
     started: Instant,
+    recovery_issue: Option<String>,
     updates: updates::Updates,
     _lock: File,
+}
+fn stop_for_archive(
+    db: &rusqlite::Connection,
+    jobs: &Arc<agent::Jobs>,
+    terms: &terminal::Terminals,
+    space: &str,
+) -> Result<()> {
+    let ids = |sql: &str| -> Result<Vec<String>> {
+        let mut q = db.prepare(sql).map_err(err)?;
+        let rows = q
+            .query_map([space], |r| r.get(0))
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        Ok(rows)
+    };
+    let roots = ids("SELECT id FROM roots WHERE space=?")?;
+    let chats =
+        ids("SELECT chats.id FROM chats JOIN roots ON roots.id=chats.root WHERE roots.space=?")?;
+    for key in jobs.active().iter().filter(|k| chats.contains(k)) {
+        jobs.cancel(key)?;
+    }
+    terms.close_running_roots(&roots);
+    for _ in 0..100 {
+        if !jobs.active().iter().any(|k| chats.contains(k)) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err("The workspace agent is still stopping. Retry archive after it exits.".into())
 }
 #[tauri::command]
 async fn dispatch(
@@ -69,14 +100,26 @@ async fn dispatch(
         if std::env::var_os("NAC_TIMING").is_some() {
             eprintln!("workspace-ready-ms={}", state.started.elapsed().as_millis());
         }
-        return Ok(Value::Null);
+        return Ok(json!({"recoveryIssue":state.recovery_issue}));
     }
     tauri::async_runtime::spawn_blocking(move || {
         if op.starts_with("term_") && op != "term_new" {
             return terms.live(&op, &data);
         }
         let mut db = db::open(&dir)?;
+        if op=="space_edit" && data["field"]=="archived" && data["value"]==true && git::close::confirmed(&db,&data)? {
+            stop_for_archive(&db,&jobs,&terms,arg(&data,"space")?)?;
+        }
+        let _workspace_guard = git::archive::guard(&db,&dir,&op,&data)?;
         match op.as_str() {
+            "workspace_signals"=>git::close::signals(&db,&data),
+            "workspace_close_preview"=>git::close::preview(&db,arg(&data,"space")?),
+            "space_edit" if data["field"]=="archived" => {
+                let live=terms.live("term_list",&json!({}))?;
+                let roots=live.as_array().into_iter().flatten().filter(|t|t["exit"].is_null()).filter_map(|t|t["root"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+                let discard=data["value"]==true && git::close::confirmed(&db,&data)?;
+                git::archive::set_archived(&mut db,&workspaces,arg(&data,"space")?,data["value"]==true,&jobs.active(),&roots,discard)
+            }
             s if s.starts_with("github_") => github::dispatch(&db, &dir, s, &data),
             "menu_language" => {
                 menus::install(&app, data["lang"] == "zh-Hant").map_err(err)?;
@@ -105,7 +148,10 @@ async fn dispatch(
             | "artifacts"
             | "artifact_open"
             | "attachment" => preferences::dispatch(&db, &dir, &op, &data),
-            "send" => agent::start(app, dir, jobs, &data),
+            "send" => agent::start(app.clone(),dir,jobs,&data,|db,root| {
+                let setup:String=db.query_row("SELECT repos.setup FROM roots JOIN repos ON repos.id=roots.repo WHERE roots.id=?",[root],|r|r.get(0)).map_err(db::err)?;
+                if setup.trim().is_empty(){Ok(None)}else{terms.new_terminal(&app,db,&sockets,&json!({"kind":"setup","root":root})).map(Some)}
+            }),
             "stop" => {
                 jobs.cancel(arg(&data, "chat")?)?;
                 Ok(Value::Null)
@@ -172,6 +218,7 @@ fn main() {
                 db::import_legacy(&dir)?;
             }
             db::init(&dir)?;
+            let recovery_issue = git::archive::recover(&db::open(&dir)?, &workspaces).err();
             updates::restore_focus(app.handle(), &dir);
             app.manage(Runtime {
                 dir,
@@ -181,6 +228,7 @@ fn main() {
                 sockets: remote::Sockets::new()?,
                 watcher: Arc::default(),
                 started,
+                recovery_issue,
                 updates: updates::Updates::default(),
                 _lock: lock,
             });

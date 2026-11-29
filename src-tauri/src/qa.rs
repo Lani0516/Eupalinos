@@ -94,6 +94,14 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
                 "first-run",
                 "composer",
                 "workspace-tools-chat",
+                "workspace-create",
+                "branch-picker",
+                "workspace-close",
+                "settings-appearance",
+                "settings-shortcuts",
+                "settings-agents",
+                "settings-usage",
+                "empty-chat",
                 "update-available",
             ]
             .contains(&name)

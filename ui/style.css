@@ -499,10 +499,61 @@ kbd,
   font-size: 11px;
   padding: 3px 8px;
 }
-.home-actions {
+.home-item {
+  min-width: 0;
+}
+.home-item strong {
+  font-weight: 550;
+}
+.home-item :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-sources {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.home-sources button {
   display: flex;
-  gap: 8px;
   align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 13px;
+  line-height: 1.45;
+}
+.home-sources button + button {
+  border-top: 1px solid var(--line);
+}
+.home-sources button:focus-visible {
+  outline-offset: -2px;
+}
+.source-icon {
+  width: 35px;
+  height: 35px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--top);
+}
+.home-sources strong,
+.home-sources small {
+  display: block;
+}
+.home-sources strong {
+  font-size: 15px;
+  font-weight: 550;
+}
+.home-sources small {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 2px;
+}
+.home-sources button > svg {
+  margin-left: auto;
+  color: var(--dim);
 }
 .chat-empty {
   height: 100%;

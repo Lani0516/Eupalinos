@@ -228,21 +228,45 @@ export function toast(msg) {
   }, 5200);
 }
 export function modal(title, body, submit, label = "Save") {
+  return formDialog(
+    `<header><h2 id="dialog-title">${esc(t(title))}</h2>${button("dismiss", "X", "Close")}</header><div class="dialog-body">${body}</div>${submit ? `<p class="dialog-error" role="alert" hidden></p><footer><button type="button" data-action="dismiss">${t("Cancel")}</button><button class="primary" type="submit">${esc(t(label))}</button></footer>` : ""}`,
+    submit,
+  );
+}
+export function formDialog(content, submit) {
   const d = $("#dialog");
   if (d.open) d.close();
-  d.innerHTML = `<form><header><h2>${esc(t(title))}</h2>${button("dismiss", "X", "Close")}</header><div class="dialog-body">${body}</div>${submit ? `<footer><button type="button" data-action="dismiss">${t("Cancel")}</button><button class="primary" type="submit">${esc(t(label))}</button></footer>` : ""}</form>`;
-  d.querySelector("form").onsubmit = async (e) => {
+  d.setAttribute("aria-labelledby", "dialog-title");
+  d.innerHTML = `<form>${content}</form>`;
+  const form = d.querySelector("form");
+  d.oncancel = (e) => {
+    if (form.inert) e.preventDefault();
+  };
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    if (!submit) return;
-    const btn = e.submitter;
-    if (btn) btn.disabled = true;
+    const btn = form.querySelector("[type=submit]");
+    if (!submit || btn.disabled || form.inert) return;
+    const problem = form.querySelector(".dialog-error");
+    const values = Object.fromEntries(new FormData(form));
+    problem.hidden = true;
+    form.setAttribute("aria-busy", "true");
+    form.inert = true;
+    btn.disabled = true;
     try {
-      await submit(Object.fromEntries(new FormData(e.target)));
-      if (d.open && d.contains(e.target)) d.close();
+      await submit(values);
+      if (d.open && form.isConnected) d.close();
     } catch (error) {
-      toast(error);
+      if (d.open && form.isConnected) {
+        problem.textContent = t(
+          error instanceof Error ? error.message : String(error),
+        );
+        problem.hidden = false;
+      } else toast(error);
     } finally {
-      if (btn) btn.disabled = false;
+      btn.disabled = false;
+      form.inert = false;
+      form.removeAttribute("aria-busy");
+      if (!problem.hidden && form.isConnected) btn.focus();
     }
   };
   d.showModal();

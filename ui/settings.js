@@ -1,6 +1,8 @@
 import { $, esc, icon, call, providers, toast } from "./common.js";
 import { checkUpdates, updateStatus } from "./updates.js";
 import { L, t } from "./locale.js";
+import { open as choosePath } from "@tauri-apps/plugin-dialog";
+import { shortcuts, filterShortcuts, usageSummary } from "./settings-lists.js";
 import { animatePaneIn } from "./motion.js";
 import {
   identity,
@@ -33,20 +35,6 @@ const pages = [
     ],
   ],
 ];
-const shortcutRows = [
-  ["New workspace", "⌘ N"],
-  ["New chat", "⌘ T"],
-  ["Search", "⌘ K"],
-  ["Settings", "⌘ ,"],
-  ["Search settings", "⌘ F"],
-  ["Zoom in", "⌘ +"],
-  ["Zoom out", "⌘ −"],
-  ["Actual size", "⌘ 0"],
-  ["Toggle sidebar", "⌘ B"],
-  ["Toggle inspector", "⌥ ⌘ B"],
-  ["Run action", "⌘ R"],
-  ["Edit file", "⌘ E"],
-];
 const attr = esc;
 function rememberFocus(container) {
   const focused = document.activeElement;
@@ -56,6 +44,8 @@ function rememberFocus(container) {
         "data-pref",
         "data-toggle",
         "data-value",
+        "data-agent",
+        "data-browse",
         "data-repotab",
         "data-page",
         "data-x",
@@ -114,14 +104,6 @@ const sounds = () => [
   ["ping", "Ping"],
 ];
 export const zoomSteps = [70, 80, 90, 100, 110, 120, 130, 140, 150, 160];
-export const compact = (n) =>
-  n == null
-    ? "—"
-    : Intl.NumberFormat("en", {
-        notation: "compact",
-        maximumFractionDigits: 1,
-      }).format(n);
-
 function githubControls() {
   const g = identity();
   const state = {
@@ -140,7 +122,7 @@ function githubControls() {
         ? ["install", L("Install with Homebrew", "以 Homebrew 安裝")]
         : ["download", L("Download GitHub CLI", "下載 GitHub CLI")]
       : ["login", L("Sign in with gh", "使用 gh 登入")];
-  return `<div class="gh-status">${portrait(g.profile?.avatar, "GitHub", "Github")}<div><strong>${esc(g.profile?.name || "GitHub CLI")}</strong><small aria-live="polite">${esc(state[g.status] || "")}</small></div>${g.status === "connected" ? icon("CircleCheck", 19) : ""}</div><div class="gh-actions">${!["connected", "checking"].includes(g.status) ? command("gh-" + next[0], next[1], "ExternalLink") : ""}${command("gh-refresh", t("Refresh"), "RefreshCw")}</div>`;
+  return `<div class="gh-connection"><div class="gh-status">${portrait(g.profile?.avatar, "GitHub", "Github")}<div><strong>${esc(g.profile?.name || "GitHub CLI")}</strong><small aria-live="polite">${esc(state[g.status] || "")}</small></div>${g.status === "connected" ? icon("CircleCheck", 19) : ""}</div><div class="gh-actions">${!["connected", "checking"].includes(g.status) ? command("gh-" + next[0], next[1], "ExternalLink") : ""}${command("gh-refresh", t("Refresh"), "RefreshCw")}</div></div>`;
 }
 export function createSettings(ctx) {
   const { s, save, changeZoom, underlay, act } = ctx;
@@ -150,7 +132,12 @@ export function createSettings(ctx) {
     tab = "Scripts",
     query = "",
     step = 0,
-    found = [],
+    agentPage = s.settings.provider || "codex",
+    shortcutQuery = "",
+    found = null,
+    providerRequest = 0,
+    providerError = "",
+    usageError = "",
     usage = null,
     feedback = "",
     serial = 0,
@@ -169,7 +156,40 @@ export function createSettings(ctx) {
   const on = (k) => val(k, flags[k] ? "on" : "off") === "on";
   const switches = (k, title, desc = "", hint = "") =>
     line(title, desc, toggle(k, on(k), title), hint);
-  function content(id, repoTab = tab) {
+  function pathControl(key, value, label, placeholder) {
+    return `<div class="path-control">${input(key, value, label, placeholder)}<button type="button" class="pref-button" data-browse="${attr(key)}" aria-label="${attr(L("Browse for ", "瀏覽並選擇") + label)}" title="${t("Browse…")}">${icon("FolderOpen", 16)}</button></div>`;
+  }
+  function detection(id = agentPage) {
+    const path = found?.find((p) => p.id === id)?.path;
+    const label =
+      providerError ||
+      (!found
+        ? L("Checking…", "正在檢查⋯")
+        : path
+          ? L("Executable found", "已找到執行檔")
+          : L("Executable not found", "找不到執行檔"));
+    return `<span class="agent-state${path ? " detected" : ""}">${icon(path ? "CircleCheck" : "SquareTerminal", 19)}<span><strong>${esc(label)}</strong>${path ? `<code>${esc(path)}</code>` : ""}</span></span>${command("check-agent", t("Refresh"), "RefreshCw")}`;
+  }
+  async function detectProviders() {
+    const request = ++providerRequest;
+    try {
+      const result = await call("providers");
+      if (request !== providerRequest) return;
+      found = result;
+      providerError = "";
+    } catch (e) {
+      if (request !== providerRequest) return;
+      found = null;
+      providerError = L("Couldn’t check executables", "無法檢查執行檔");
+    }
+    const slot = el.querySelector(".agent-detection");
+    if (slot) {
+      const focus = rememberFocus(slot);
+      slot.innerHTML = detection();
+      focus();
+    }
+  }
+  function content(id, repoTab = tab, provider = agentPage) {
     const form = (key, label, desc, defaultValue, pairs) =>
       line(label, desc, select(key, val(key, defaultValue), pairs, label));
     switch (id) {
@@ -293,16 +313,7 @@ export function createSettings(ctx) {
         );
       case "appearance":
         return (
-          form(
-            "theme",
-            t("Theme"),
-            L(
-              "Choose the colors used throughout your workspace.",
-              "選擇工作區使用的配色。",
-            ),
-            "system",
-            themes(),
-          ) +
+          `<div class="pref-row theme-row"><div class="pref-copy"><h3>${t("Theme")}</h3></div>${choiceCards("theme", themes(), val("theme", "system"))}</div>` +
           form(
             "language",
             t("Language"),
@@ -357,14 +368,7 @@ export function createSettings(ctx) {
       case "account":
         return (
           githubControls() +
-          line(
-            L("GitHub authentication", "GitHub 認證"),
-            L(
-              "NAC uses the active github.com account in gh. Credentials stay with GitHub CLI.",
-              "沿用 gh 目前的 github.com 帳號，憑證由 GitHub CLI 管理。",
-            ),
-            command("gh-refresh", L("Check connection", "檢查連線")),
-          ) +
+          `<p class="pref-note">${L("NAC uses your active GitHub CLI account to read issues and pull requests.", "NAC 使用目前的 GitHub CLI 帳號讀取議題與拉取請求。")}</p>` +
           line(
             L("First-run guide", "初次使用導覽"),
             L(
@@ -374,50 +378,12 @@ export function createSettings(ctx) {
             command("guide", L("Open guide", "開啟導覽")),
           )
         );
-      case "usage": {
-        const u = usage?.total || {};
-        return (
-          line(
-            L("Reported turns", "有用量紀錄的回合"),
-            L(
-              "Locally recorded from completed CLI turns.",
-              "由已完成的 CLI 回合在本機記錄。",
-            ),
-            String(u.turns ?? 0),
-          ) +
-          line(L("Input tokens", "輸入 token"), "", compact(u.input)) +
-          line(L("Output tokens", "輸出 token"), "", compact(u.output)) +
-          line(
-            L("Reported cost", "已回報費用"),
-            L(
-              "Only providers that return an actual cost contribute a value.",
-              "僅計入供應商實際回報的費用。",
-            ),
-            u.cost == null ? "—" : "US$" + u.cost.toFixed(2),
-          ) +
-          (usage?.providers || [])
-            .map((p) =>
-              line(
-                providers[p.provider] || p.provider,
-                L("Input / output tokens", "輸入／輸出 token"),
-                compact(p.input) + " / " + compact(p.output),
-              ),
-            )
-            .join("")
-        );
-      }
+      case "usage":
+        return usageError
+          ? `<p class="pref-note" role="alert">${esc(usageError)}</p>${command("reload-usage", t("Refresh"), "RefreshCw")}`
+          : usageSummary(usage);
       case "shortcuts":
-        return (
-          shortcutRows
-            .map(([a, k]) => line(t(a), "", `<kbd>${esc(k)}</kbd>`))
-            .join("") +
-          line(
-            t("Send message"),
-            "",
-            val("send_key") === "command" ? "⌘ ↵" : "↵",
-          ) +
-          line(t("New line"), "", "⇧ ↵")
-        );
+        return shortcuts(val("send_key", "enter"));
       case "models":
         return (
           form(
@@ -430,20 +396,21 @@ export function createSettings(ctx) {
             "codex",
             Object.entries(providers),
           ) +
-          Object.entries(providers)
-            .map(([k, n]) =>
-              line(
-                n,
-                L("Model ID passed to this CLI.", "傳給此 CLI 的模型 ID。"),
-                input(
-                  "model_" + k,
-                  val("model_" + k, s.settings.model || ""),
-                  n,
-                  t("CLI default"),
+          `<h2 class="pref-section">${L("Model overrides", "自訂模型")}</h2><div class="pref-list">${Object.entries(
+            providers,
+          )
+            .map(([k, n]) => {
+              const model = val("model_" + k, s.settings.model || "");
+              return `<details class="model-override"><summary><span>${n}</span><span data-model-value="${k}">${esc(model || t("CLI default"))}</span>${icon("ChevronDown", 14)}</summary>${line(
+                L(n + " model ID", n + " 模型 ID"),
+                L(
+                  "Leave empty to use this agent’s default.",
+                  "留空即可沿用此代理的預設模型。",
                 ),
-              ),
-            )
-            .join("") +
+                input("model_" + k, model, n, t("CLI default")),
+              )}</details>`;
+            })
+            .join("")}</div>` +
           form(
             "effort",
             L("Codex reasoning effort", "Codex 推理強度"),
@@ -451,10 +418,10 @@ export function createSettings(ctx) {
             "",
             [
               ["", t("CLI default")],
-              ["low", "Low"],
-              ["medium", "Medium"],
-              ["high", "High"],
-              ["xhigh", "Extra high"],
+              ["low", L("Low", "低")],
+              ["medium", L("Medium", "中")],
+              ["high", L("High", "高")],
+              ["xhigh", L("Extra high", "極高")],
             ],
           )
         );
@@ -470,9 +437,21 @@ export function createSettings(ctx) {
           ) +
           line(
             L("Workspace directory", "工作區目錄"),
-            "",
-            "<code>.context/artifacts/</code>",
-          )
+            s.root?.kind === "local"
+              ? s.space?.name
+              : L(
+                  "Open a local workspace to browse its artifacts.",
+                  "開啟本機工作區即可瀏覽成品。",
+                ),
+            `<code>.context/artifacts/</code>`,
+          ) +
+          (s.root?.kind === "local" && on("artifacts")
+            ? command(
+                "show-checks",
+                L("View in Checks", "在檢查面板中查看"),
+                "ArrowRight",
+              )
+            : "")
         );
       case "git":
         return (
@@ -492,32 +471,46 @@ export function createSettings(ctx) {
           line(
             L("New branch prefix", "新分支前綴"),
             L(
-              "Applied when suggesting a branch for a new workspace.",
-              "用於產生新工作區的建議分支名稱。",
+              "Leave blank for the agent to choose feat/, fix/ or chore/ when the project has no rule.",
+              "留空且專案未指定規則時，由 agent 選用 feat/、fix/、chore/ 等前綴。",
             ),
-            input(
-              "branch_prefix",
-              val("branch_prefix", "work/"),
-              t("Branch"),
-              "work/",
-            ),
+            input("branch_prefix", val("branch_prefix"), t("Branch"), "team/"),
           )
         );
-      case "agents":
-        return Object.entries(providers)
-          .map(([k, n]) => {
-            const p = found.find((x) => x.id === k);
-            return line(
-              n,
-              p?.path ||
-                L(
-                  "CLI not detected. Choose an installed executable.",
-                  "未偵測到 CLI，可指定已安裝的執行檔。",
-                ),
-              input(k, val(k), n + " CLI", L("Automatic", "自動偵測")),
-            );
-          })
-          .join("");
+      case "agents": {
+        const agent = providers[provider];
+        return (
+          `<nav class="pref-tabs agent-tabs" aria-label="${t("Agents")}">${Object.entries(
+            providers,
+          )
+            .map(
+              ([id, name]) =>
+                `<button type="button" data-agent="${id}" class="${id === provider ? "on" : ""}" aria-pressed="${id === provider}">${name}</button>`,
+            )
+            .join(
+              "",
+            )}</nav><div class="agent-detection" role="status">${detection(provider)}</div>` +
+          line(
+            L(agent + " executable", agent + " 執行檔"),
+            L(
+              "Choose a CLI on this Mac, or leave the path empty for automatic detection.",
+              "選擇這台 Mac 上的 CLI，或將路徑留空以自動偵測。",
+            ),
+            pathControl(
+              provider,
+              val(provider),
+              agent + " CLI",
+              L("Automatic", "自動偵測"),
+            ),
+          ) +
+          command(
+            "auto-agent",
+            L("Use automatic detection", "使用自動偵測"),
+            "Undo2",
+            val(provider) ? "" : "disabled",
+          )
+        );
+      }
       case "environment":
         return (
           line(
@@ -526,7 +519,7 @@ export function createSettings(ctx) {
               "Load NAME=value entries for local agents, terminals and scripts. Only the file path is saved.",
               "為本機代理、終端與腳本載入 NAME=value。設定只保存檔案路徑。",
             ),
-            input("env_file", val("env_file"), ".env", "/path/to/.env"),
+            pathControl("env_file", val("env_file"), ".env", "/path/to/.env"),
           ) +
           line(
             L("Default SSH destination", "預設 SSH 目的地"),
@@ -536,7 +529,12 @@ export function createSettings(ctx) {
           line(
             L("OpenSSH configuration", "OpenSSH 設定檔"),
             "",
-            input("ssh_config", val("ssh_config"), "OpenSSH", "~/.ssh/config"),
+            pathControl(
+              "ssh_config",
+              val("ssh_config"),
+              "OpenSSH",
+              "~/.ssh/config",
+            ),
           )
         );
       case "experimental":
@@ -560,7 +558,7 @@ export function createSettings(ctx) {
               "Overrides the personal environment file for this repository.",
               "覆寫此儲存庫使用的個人環境變數檔。",
             ),
-            input(
+            pathControl(
               "repo.env_file",
               rp(id, "env_file"),
               ".env",
@@ -586,7 +584,7 @@ export function createSettings(ctx) {
                 "repo.prefix",
                 rp(id, "prefix"),
                 t("Branch"),
-                val("branch_prefix", "work/"),
+                val("branch_prefix") || L("Agent default", "由 agent 決定"),
               ),
             ) +
             line(
@@ -722,19 +720,28 @@ export function createSettings(ctx) {
         const isRepo = s.repos.some((r) => r.id === id);
         const sections = isRepo
           ? ["Environment", "Git", "Scripts", "Actions", "Misc"]
-          : [null];
+          : id === "agents"
+            ? Object.keys(providers)
+            : [null];
         return sections.flatMap((section) => {
           const tmp = document.createElement("div");
-          tmp.innerHTML = content(id, section);
-          const labels = [...tmp.querySelectorAll(".pref-row")]
-            .filter((r) =>
-              r
-                .querySelector(".pref-copy")
-                .textContent.toLocaleLowerCase()
-                .includes(needle),
-            )
-            .map((r) => r.querySelector("h3").textContent);
-          const title = pageTitle(id) + (section ? " · " + t(section) : "");
+          tmp.innerHTML = content(
+            id,
+            section,
+            id === "agents" ? section : agentPage,
+          );
+          const labels = [
+            ...tmp.querySelectorAll(
+              ".pref-copy, .usage-totals dt, .usage-table th, .gh-status, .pref-note",
+            ),
+          ]
+            .filter((r) => r.textContent.toLocaleLowerCase().includes(needle))
+            .map((r) => (r.querySelector("h3, strong") || r).textContent);
+          const title =
+            pageTitle(id) +
+            (section
+              ? " · " + (id === "agents" ? providers[section] : t(section))
+              : "");
           return title.toLocaleLowerCase().includes(needle) || labels.length
             ? [{ id, title, section, labels }]
             : [];
@@ -745,6 +752,15 @@ export function createSettings(ctx) {
       return;
     }
     b.innerHTML = `<h1>${esc(pageTitle(page))}</h1>${content(page)}`;
+    const filter = b.querySelector("#shortcut-filter");
+    if (filter) {
+      filter.value = shortcutQuery;
+      filter.oninput = () => {
+        shortcutQuery = filter.value;
+        filterShortcuts(b, shortcutQuery);
+      };
+      filter.oninput();
+    }
     restoreFocus();
     if (enter) animatePaneIn(el.querySelector(".pref-scroll"));
   }
@@ -781,14 +797,28 @@ export function createSettings(ctx) {
     page = id || "general";
     tab = repoTab;
     query = "";
+    shortcutQuery = "";
+    usageError = "";
     paint(true);
-    el.querySelector("[data-x=back]")?.focus({ preventScroll: true });
-    const token = ++serial;
-    const result = await Promise.all([call("providers"), call("usage")]);
-    if (token !== serial || screen !== "settings") return;
-    [found, usage] = result;
-    if (["agents", "usage"].includes(page)) paintBody();
+    (
+      el.querySelector("#shortcut-filter") || el.querySelector("[data-x=back]")
+    )?.focus({ preventScroll: true });
+    ++serial;
+    await Promise.all([detectProviders(), loadUsage()]);
     refreshIdentity().catch(toast);
+  }
+  async function loadUsage() {
+    const token = serial;
+    try {
+      const result = await call("usage");
+      if (token !== serial || screen !== "settings") return;
+      usage = result;
+      usageError = "";
+    } catch (e) {
+      if (token !== serial || screen !== "settings") return;
+      usageError = L("Couldn’t load usage.", "無法讀取用量。");
+    }
+    if (page === "usage") paintBody();
   }
   async function close() {
     if (!screen) return;
@@ -808,7 +838,7 @@ export function createSettings(ctx) {
     previousFocus = null;
   }
   function choiceCards(key, items, selected) {
-    return `<div class="theme-options">${items.map(([v, label]) => `<button type="button" data-choice="${key}" data-value="${v}" aria-pressed="${v === selected}" class="theme-sample ${v === selected ? "chosen" : ""}"><span class="sample-panes sample-${v}"><i></i><i></i><i></i></span><span>${esc(label)} ${v === selected ? icon("Check", 14) : ""}</span></button>`).join("")}</div>`;
+    return `<div class="theme-options">${items.map(([v, label]) => `<button type="button" data-choice="${key}" data-value="${v}" aria-pressed="${v === selected}" class="theme-sample ${v === selected ? "chosen" : ""}"><span aria-hidden="true" class="theme-preview sample-${v}"><b>Aa</b><i></i><span></span></span><span>${esc(label)} ${v === selected ? icon("Check", 14) : ""}</span></button>`).join("")}</div>`;
   }
   function paintGuide(enter = false) {
     const restoreFocus = rememberFocus(el);
@@ -902,8 +932,20 @@ export function createSettings(ctx) {
     if (screen === "guide" || ["language", "theme"].includes(key)) {
       paint();
     } else if (screen === "settings") {
-      if (key === "zoom") paintBody();
-      else
+      if (key === "zoom" || (key === "artifacts" && page === "artifacts"))
+        paintBody();
+      else if (Object.hasOwn(providers, key)) {
+        if (page === "agents" && agentPage === key) {
+          const reset = el.querySelector("[data-x=auto-agent]");
+          if (reset) reset.disabled = !value;
+        }
+        await detectProviders();
+      } else if (key.startsWith("model_")) {
+        const label = el.querySelector(
+          `[data-model-value="${CSS.escape(key.slice(6))}"]`,
+        );
+        if (label) label.textContent = value || t("CLI default");
+      } else
         el.querySelector('[data-toggle="' + key + '"]')?.setAttribute(
           "aria-checked",
           String(on(key)),
@@ -929,8 +971,34 @@ export function createSettings(ctx) {
         const changed = page !== b.dataset.page || !!query;
         page = b.dataset.page;
         tab = b.dataset.targetTab || "Scripts";
+        if (page === "agents" && Object.hasOwn(providers, tab)) agentPage = tab;
         query = "";
+        shortcutQuery = "";
         paint(changed);
+        if (page === "shortcuts") el.querySelector("#shortcut-filter").focus();
+        return;
+      }
+      if (b.dataset.agent) {
+        agentPage = b.dataset.agent;
+        paintBody();
+        el.querySelector(`[data-agent="${agentPage}"]`).focus({
+          preventScroll: true,
+        });
+        return;
+      }
+      if (b.dataset.browse) {
+        const key = b.dataset.browse,
+          owner = page;
+        const path = await choosePath({
+          directory: false,
+          multiple: false,
+          title: b.getAttribute("aria-label"),
+        });
+        const field = el.querySelector(`[data-pref="${CSS.escape(key)}"]`);
+        if (typeof path === "string" && page === owner && field) {
+          field.value = path;
+          await update(key, path);
+        }
         return;
       }
       if (b.dataset.repotab) {
@@ -948,6 +1016,21 @@ export function createSettings(ctx) {
         return;
       }
       const x = b.dataset.x;
+      if (x === "check-agent") return await detectProviders();
+      if (x === "reload-usage") return await loadUsage();
+      if (x === "auto-agent") {
+        const field = el.querySelector(`[data-pref="${agentPage}"]`);
+        field.value = "";
+        field.focus();
+        return await update(agentPage, "");
+      }
+      if (x === "show-checks") {
+        await close();
+        if ($("#right-pane").inert) await act("right");
+        await act("panel", { dataset: { id: "checks" } });
+        $("#inspect-tabs [data-id=checks]")?.focus();
+        return;
+      }
       if (x === "check-updates") {
         await checkUpdates();
         return;
@@ -1048,6 +1131,15 @@ export function createSettings(ctx) {
         if (query) {
           query = "";
           paint();
+        } else if (
+          page === "shortcuts" &&
+          shortcutQuery &&
+          screen === "settings"
+        ) {
+          const field = el.querySelector("#shortcut-filter");
+          field.value = "";
+          field.oninput();
+          field.focus();
         } else close().catch(toast);
         return true;
       }
