@@ -206,7 +206,7 @@ svg {
   font-size: 14px;
   font-weight: 600;
 }
-.nac-mark {
+.eupalinos-mark {
   display: inline-block;
   flex: none;
   color: var(--accent);
@@ -436,7 +436,7 @@ kbd,
   margin: 9px 0 20px;
   line-height: 1.55;
 }
-.page .nac-mark {
+.page .eupalinos-mark {
   margin-bottom: 22px;
 }
 .page-head {

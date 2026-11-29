@@ -46,10 +46,10 @@ Apple M1 Pro、32 GiB RAM、macOS 27.3，2026-11-26。量測對象為 0.1.0 的 
 ```sh
 npm ci
 npm run package:mac
-python3 scripts/measure-macos.py "release/NAC.app" --runs 3 --seconds 6
+python3 scripts/measure-macos.py "release/Eupalinos.app" --runs 3 --seconds 6
 
 npm run test:desktop
-python3 scripts/measure-macos.py "release/NAC.app" --runs 3 --seconds 6 \
+python3 scripts/measure-macos.py "release/Eupalinos.app" --runs 3 --seconds 6 \
   --fixture "$(cat .context/last-qa-path)"
 ```
 
@@ -57,4 +57,4 @@ python3 scripts/measure-macos.py "release/NAC.app" --runs 3 --seconds 6 \
 
 第一次空殼打包為 **20.07 MiB**。Mach-O 的 `__TEXT,__const` 約 17.2 MB，當時用的執行時 PNG 實際有 2048×2048 像素，單份 RGBA 解碼後佔 16 MiB。保留 Finder 的多尺寸 ICNS，另給 Tauri 64×64 的執行時圖示後，連完整 UI、SQLite、PTY 和 SSH 功能一起打包是 **4.60 MiB**。這個差異可以從實際二進位區段與 bundle 量到。前端另設 110 KiB 的初始 JS 測試預算，避免日後把終端套件帶進首頁。
 
-較小的 app 主要反映系統共用 WebKit、精簡發行檔與按需載入。原版 Conductor、Terax 和 Zephium 的磁碟數據來自本機安裝；三者的當前互動內容、行程數及工作負載不同，本報告沒有將其 RAM 或啟動速度除以 NAC 的數值作倍率比較。[架構與版本比較](research.md)
+Eupalinos 的安裝體積主要反映系統共用 WebKit、精簡發行檔與按需載入。Terax 和 Zephium 的磁碟數據來自本機安裝。各應用程式使用的工作負載與行程數不同，效能數字應搭配各自的測試條件解讀。[架構與版本比較](research.md)

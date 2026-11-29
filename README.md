@@ -1,22 +1,22 @@
-# NAC — Not Another Conductor
+# Eupalinos
 
-<img src="src-tauri/icons/nac.svg" alt="NAC 的全音符標誌" width="96" height="96" />
+<img src="src-tauri/icons/eupalinos.svg" alt="Eupalinos 的全音符標誌" width="96" height="96" />
 
 以 Rust、Tauri 2 和 macOS 系統 WebKit 製作的本機開發工作區。每個本機工作區有獨立的 Git worktree，可以同時跑多個 CLI 聊天。SSH 專案從同一條已驗證連線提供遠端檔案樹和互動式終端。
 
 ## 開啟應用程式
 
-在 macOS 13 以上開啟下載的 DMG，把 **NAC** 拖進旁邊的「應用程式」資料夾，再從 Finder 開啟 NAC。公開版適用於 Apple Silicon 和 Intel Mac，下載與更新皆可免登入 GitHub。v0.3.0 使用本機 ad-hoc 簽章，首次開啟網路下載的副本時，macOS 可能會攔下。[下載最新 DMG](https://github.com/Lani0516/nac-releases/releases/latest/download/NAC-macOS-universal.dmg)
+登入有此儲存庫讀取權限的 GitHub 帳號下載 DMG。適用於 macOS 13 以上的 Apple Silicon 和 Intel Mac。開啟 DMG 後，把 App 拖進「應用程式」資料夾，再從 Finder 開啟。舊版以 NAC 名稱發行，升級時請先關閉舊 App，兩者共用同一份本機資料。安裝檔使用 ad-hoc 簽章，首次開啟時 macOS 可能會顯示安全性提示。[下載最新 DMG](https://github.com/Lani0516/eupalinos/releases/latest/download/NAC-macOS-universal.dmg)
 
-**設定 → 一般 → 軟體更新** 預設為「只提醒」。NAC 會在啟動及每四小時檢查公開的正式版，發現新版時在視窗右下角提供「更新並重開」與「稍後」。選「自動更新」會預先下載，下次開啟時驗證、安裝並進入新版，也可按「立即重開」。切回「只提醒」或「手動更新」會取消排定的安裝。「手動更新」只會在點選 **NAC → 檢查更新** 或設定裡的按鈕時連線。
+現有發行版請從私人 GitHub Releases 手動下載 DMG 更新。App 內的更新功能仍指向舊的下載來源。
 
 自行建置時，`npm run package:mac` 會在 `release/` 產生本機架構的 DMG、ZIP 與 App。可以在專案根目錄執行以下命令開啟。
 
 ```sh
-open "release/NAC.app"
+open "release/Eupalinos.app"
 ```
 
-- **本機專案**　在本機工作區按 **⌘N**，直接輸入任務，再按 **Create** 或平常送出訊息的快捷鍵。NAC 先開啟聊天與獨立 worktree。留白的工作區名稱和分支名稱由選定的 agent 用第一則訊息決定。NAC 驗證並切到分支後，同一個 CLI session 接續執行任務。Shift＋Enter 可換行。留白按 **Create** 會開啟空聊天，等第一則訊息再命名。頂端分支按鈕可以搜尋本機或遠端追蹤分支，也可以在 **Tags** 選標籤為起點。需要手動指定名稱時展開選單底部的 **Workspace options**。第一次加入專案可從側欄 **My workspaces → ＋ → Local → Open a folder…** 選擇至少有一次 commit 的 Git 儲存庫。點選 **My workspaces** 可收合或展開整份清單。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
+- **本機專案**　在本機工作區按 **⌘N**，直接輸入任務，再按 **Create** 或平常送出訊息的快捷鍵。Eupalinos 先開啟聊天與獨立 worktree。留白的工作區名稱和分支名稱由選定的 agent 用第一則訊息決定。Eupalinos 驗證並切到分支後，同一個 CLI session 接續執行任務。Shift＋Enter 可換行。留白按 **Create** 會開啟空聊天，等第一則訊息再命名。頂端分支按鈕可以搜尋本機或遠端追蹤分支，也可以在 **Tags** 選標籤為起點。需要手動指定名稱時展開選單底部的 **Workspace options**。第一次加入專案可從側欄 **My workspaces → ＋ → Local → Open a folder…** 選擇至少有一次 commit 的 Git 儲存庫。點選 **My workspaces** 可收合或展開整份清單。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
 - **工作區的 Git 設定**　每個儲存庫的 Git 設定優先。未指定的項目依序讀取 `AGENTS.md`、`CONTRIBUTING.md`、`.github/CONTRIBUTING.md`、`README.md`，可辨識 `Branch prefix: team/`、`Base branch: develop`，以及分支說明中的 `feature/<slug>`、`fix/<description>` 這類格式。Agent 會依任務從專案指定的格式中選擇。專案未指定時採用 **Settings → Git** 設定的個人前綴，留空時由 agent 選擇 `feat/`、`fix/`、`chore/` 等類型。起點預設採用 Git 的儲存庫預設分支。自動命名遇到同名分支會加上 `-2`、`-3` 等序號。
 - **CLI 聊天**：由 **＋** 建立 Codex、Claude Code、Cursor Agent 或 OpenCode 聊天。使用各 CLI 原有的帳號和模型設定。若 Finder 啟動後尋找不到 CLI，到 **Settings → Agents** 選取代理，用資料夾按鈕選擇執行檔，即可看到偵測結果。需要操作 CLI 自己的授權對話時，從底部 **＋ → Interactive agent CLI** 進入它的互動界面。
 - **SSH 專案**：從歡迎畫面選 **Connect via SSH**，或在 **＋** 視窗左上角選 **Remote (SSH)**。點選 SSH 設定檔中的主機別名，或輸入 `user@host`。若 OpenSSH 要求確認主機金鑰、輸入密碼或多因子驗證，直接在視窗內的終端完成。連線後從遠端家目錄逐層點選，也可輸入絕對路徑，或用 **New folder…** 在目前位置建立子資料夾。確認位置和專案名稱後按 **Add project**，檔案樹與終端即開在所選目錄。重新開啟專案時會重用有效連線或重新連線。
@@ -57,9 +57,9 @@ GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的�
 | 終端 | 有真正的 PTY，支援互動輸入、ANSI、調整大小、多分頁與放大。每個 PTY 暫存最近 256 KiB，前端終端保留 1,500 行 scrollback。 |
 | 外觀與快捷鍵 | 可調整配色、語言、縮放、動態效果、用量列與輸入框焦點外框，也可拖曳三欄寬度與終端高度。⌘K 搜尋、⌘N 建工作區、⌘T 開 chat、⌘R 執行／停止 action、⌘/ 開啟快捷鍵清單，可按功能名稱或按鍵搜尋。 |
 
-NAC 的本機 workspace 建立在 `~/NAC/workspaces/<專案名稱>-<repo ID>/<workspace ID>/`。專案清單、聊天與設定存在 `~/Library/Application Support/dev.nac.desktop/workspace.sqlite3`。升級時，若新位置尚無資料庫，NAC 會從舊的 `dev.conductorpro.desktop` 目錄複製資料庫；既有 checkout 沿用原路徑，可保留未提交的修改。請保留仍有 checkout 的舊目錄。升級前請先送出或另存草稿與排隊中的訊息，這些內容由舊版 WebView 在本機另外儲存。設定 `NAC_DATA_DIR` 可指定獨立的資料目錄，其 workspace 會建立在該目錄的 `workspaces/` 下。
+Eupalinos 的本機 workspace 建立在 `~/NAC/workspaces/<專案名稱>-<repo ID>/<workspace ID>/`。專案清單、聊天與設定存在 `~/Library/Application Support/dev.nac.desktop/workspace.sqlite3`。升級時，若新位置尚無資料庫，Eupalinos 會從舊版的 App 支援目錄複製資料庫；既有 checkout 沿用原路徑，可保留未提交的修改。請保留仍有 checkout 的舊目錄。升級前請先送出或另存草稿與排隊中的訊息，這些內容由舊版 WebView 在本機另外儲存。設定 `NAC_DATA_DIR` 可指定獨立的資料目錄，其 workspace 會建立在該目錄的 `workspaces/` 下。
 
-SSH 檔案在使用者展開或點選時讀取，OpenSSH 控制 socket 存於僅限目前使用者的暫存目錄。首次開啟不會匯入 Conductor 既有的資料。
+SSH 檔案在使用者展開或點選時讀取，OpenSSH 控制 socket 存於僅限目前使用者的暫存目錄。
 
 ## 建置與驗證
 
@@ -81,11 +81,9 @@ npm run package:mac
 
 ### 發布 macOS 版本
 
-合併 PR 到私人 `main` 後，GitHub Actions 的 **Release macOS** 會測試該次合併的程式碼，再用 GitHub 提供的 Mac 建置、簽署 Universal App。每個合併的 PR 增加一個 patch 版號，例如 `0.3.0 → 0.3.1`。同一份合併重跑會得到同一個版號。直接推送的普通 commit 會略過。
+已發行的 DMG 和簽署更新套件集中在同一個私人倉庫。現有 **Release macOS** 工作流程仍依賴舊下載庫，直接發佈到私人 Releases 的流程待切換。[私人發行紀錄](https://github.com/Lani0516/eupalinos/releases)
 
-工作流程以 `tauri.conf.json` 的版號為系列起點，沿 `main` 的第一父系歷史計算私有標籤 `nac-ci-base-v<起始版號>` 之後合併的 PR 數。發版時將實際版號寫入 App、簽章和 `latest.json`。重試時可從 **Actions → Release macOS → Run workflow** 指定該 PR 的合併 SHA。開始新的 minor 或 major 系列時，同步調整來源版號及對應的起點標籤。
-
-私人庫的 `NAC_UPDATE_SIGNING_KEY` 是用戶端公鑰對應的簽署金鑰。`NAC_RELEASE_DEPLOY_KEY` 只能推送至公開下載庫。私人工作流程從獨立的公開 checkout 建立暫存分支，傳送 DMG、更新包、簽章與清單。公開庫的 **Publish NAC** 驗證簽章、版本及四個附件的 SHA-256 後發布，接著移除暫存分支。補發較早版本時會保留較新的 Latest。[公開發行紀錄](https://github.com/Lani0516/nac-releases/releases)
+發版版號以 `tauri.conf.json` 為系列起點。每個合併的 PR 增加一個 patch 版號，同一份合併重跑沿用相同版號。開始新的 minor 或 major 系列時，同步更新來源版號與 `nac-ci-base-v<起始版號>`。
 
 本機建置使用 `npm ci` 和 `npm run release:mac`，可用 `NAC_RELEASE_VERSION` 指定打包版號。需安裝 `aarch64-apple-darwin`、`x86_64-apple-darwin` 兩個 Rust target，並備妥 `~/.tauri/nac.key` 與同名 `.pub`。私鑰請保留離線備份。
 

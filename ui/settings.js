@@ -238,8 +238,8 @@ export function createSettings(ctx) {
             "update_mode",
             L("Software updates", "軟體更新"),
             L(
-              "Automatic updates download in the background and apply the next time you open NAC.",
-              "自動更新會在背景下載，等你下次開啟 NAC 時套用。",
+              "Automatic updates download in the background and apply the next time you open Eupalinos.",
+              "自動更新會在背景下載，等你下次開啟 Eupalinos 時套用。",
             ),
             "notify",
             [
@@ -249,8 +249,8 @@ export function createSettings(ctx) {
             ],
           ) +
           line(
-            L("NAC version", "NAC 版本"),
-            updateStatus().message || "NAC",
+            L("Eupalinos version", "Eupalinos 版本"),
+            updateStatus().message || "Eupalinos",
             command(
               "check-updates",
               L("Check for updates", "檢查更新"),
@@ -317,7 +317,10 @@ export function createSettings(ctx) {
           form(
             "language",
             t("Language"),
-            L("Choose the display language for NAC.", "選擇 NAC 的介面語言。"),
+            L(
+              "Choose the display language for Eupalinos.",
+              "選擇 Eupalinos 的介面語言。",
+            ),
             "system",
             languages(),
           ) +
@@ -368,7 +371,7 @@ export function createSettings(ctx) {
       case "account":
         return (
           githubControls() +
-          `<p class="pref-note">${L("NAC uses your active GitHub CLI account to read issues and pull requests.", "NAC 使用目前的 GitHub CLI 帳號讀取議題與拉取請求。")}</p>` +
+          `<p class="pref-note">${L("Eupalinos uses your active GitHub CLI account to read issues and pull requests.", "Eupalinos 使用目前的 GitHub CLI 帳號讀取議題與拉取請求。")}</p>` +
           line(
             L("First-run guide", "初次使用導覽"),
             L(
@@ -849,7 +852,7 @@ export function createSettings(ctx) {
     ];
     const body =
       step === 0
-        ? `<p>${L("Choose how NAC looks on this Mac.", "選擇在這台 Mac 上使用的語言和配色。")}</p>${line(t("Language"), "", select("language", val("language", "system"), languages(), t("Language")))}<h3>${t("Theme")}</h3>${choiceCards("theme", themes(), val("theme", "system"))}`
+        ? `<p>${L("Choose how Eupalinos looks on this Mac.", "選擇在這台 Mac 上使用的語言和配色。")}</p>${line(t("Language"), "", select("language", val("language", "system"), languages(), t("Language")))}<h3>${t("Theme")}</h3>${choiceCards("theme", themes(), val("theme", "system"))}`
         : step === 1
           ? `<div class="tour-preview" aria-hidden="true"><div><b>${icon("FolderGit2", 15)} orbit</b><i></i><i></i></div><div><i></i><i></i><i></i><span></span></div><div><b>${icon("Files", 13)}</b><i></i><i></i><b>${icon("Terminal", 13)}</b></div></div>
     ${[

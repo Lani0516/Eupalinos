@@ -213,7 +213,7 @@ fn main() {
                 .write(true)
                 .open(dir.join("app.lock"))?;
             lock.try_lock_exclusive()
-                .map_err(|_| "NAC is already open with this data directory")?;
+                .map_err(|_| "Eupalinos is already open with this data directory")?;
             if custom_dir.is_none() {
                 db::import_legacy(&dir)?;
             }
@@ -240,7 +240,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![dispatch])
         .build(tauri::generate_context!())
-        .expect("Failed to start NAC");
+        .expect("Failed to start Eupalinos");
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             let s = app.state::<Runtime>();

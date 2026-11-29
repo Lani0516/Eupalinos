@@ -144,7 +144,7 @@ impl Updates {
             );
         }
         if !enabled {
-            return Err("Install NAC in Applications to update.".into());
+            return Err("Install Eupalinos in Applications to update.".into());
         }
         match op {
             "update_check" => {
