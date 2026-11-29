@@ -1,5 +1,6 @@
 import { agentLogo, call, esc, icon, providers, toast } from "./common.js";
-import { L, t } from "./locale.js";
+import { hasCatalog, liveChoice } from "./model-catalog.js";
+import { L } from "./locale.js";
 
 export function presets(settings) {
   if (!settings.model_presets) return [];
@@ -43,23 +44,30 @@ export function effortName(level) {
   const names = {
     none: ["None", "無"],
     minimal: ["Minimal", "最低"],
-    low: ["Low", "低"],
-    medium: ["Medium", "中"],
+    low: ["Low", "輕度"],
+    medium: ["Medium", "中等"],
     high: ["High", "高"],
     xhigh: ["Extra high", "極高"],
-    max: ["Max", "最高"],
+    max: ["Max", "Max"],
     ultra: ["Ultra", "Ultra"],
   };
-  return names[level] ? L(...names[level]) : t("CLI default");
+  return Object.hasOwn(names, level) ? L(...names[level]) : level || "";
 }
 export function speedName(speed) {
   return (
     { standard: L("Standard", "標準"), fast: "Fast", ultrafast: "Ultrafast" }[
       speed
-    ] || t("CLI default")
+    ] ||
+    speed ||
+    ""
   );
 }
 export function titleFor(model, provider) {
+  if (!model && hasCatalog(provider))
+    return L(
+      "Choose a " + providers[provider] + " model",
+      "選擇 " + providers[provider] + " 模型",
+    );
   if (!model) return providers[provider] || provider;
   if (/^gpt-[\d.]+-[\w]+$/.test(model)) {
     const [, version, family] = model.split("-");
@@ -81,9 +89,20 @@ export function modelCaption({ provider, model, effort, speed }) {
 export function modelField(choice) {
   return `<input type="hidden" name="provider" value="${esc(choice.provider)}"><button type="button" class="workspace-select model-control" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Choose agent and model", "選擇代理與模型")}">${modelCaption(choice)}</button>`;
 }
-export function bindModelField(form, initial, state, manage) {
+export function bindModelField(form, initial, state, manage, rootId) {
   let current = initial;
   const trigger = form.querySelector(".model-control");
+  if (hasCatalog(initial.provider))
+    liveChoice(state.settings, initial, rootId)
+      .then((next) => {
+        if (form.isConnected && current === initial) {
+          current = next;
+          trigger.innerHTML = modelCaption(next);
+        }
+      })
+      .catch((e) => {
+        if (form.isConnected && current === initial) trigger.title = String(e);
+      });
   trigger.onclick = async () => {
     try {
       const { openModelPicker } = await import("./model-picker.js");
@@ -92,10 +111,12 @@ export function bindModelField(form, initial, state, manage) {
         anchor: () =>
           form.isConnected && form.closest("dialog")?.open && trigger,
         state,
+        rootId,
         choice: current,
         allowProvider: true,
         manage,
         change(next) {
+          trigger.removeAttribute("title");
           current = next;
           form.elements.provider.value = next.provider;
           trigger.innerHTML = modelCaption(next);
@@ -106,5 +127,7 @@ export function bindModelField(form, initial, state, manage) {
       toast(e);
     }
   };
-  return () => current;
+  // An empty workspace or chat can still be created while signed out. Every
+  // actual turn resolves a concrete model before launching the agent.
+  return () => liveChoice(state.settings, current, rootId).catch(() => current);
 }

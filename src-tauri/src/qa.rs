@@ -104,6 +104,18 @@ pub fn dispatch(app: &AppHandle, dir: &Path, op: &str, data: &Value) -> Result<V
             }
             Ok(Value::Null)
         }
+        "qa_model_catalog_version" => {
+            let value = if data["expanded"]
+                .as_bool()
+                .ok_or("Missing catalog fixture version")?
+            {
+                "expanded"
+            } else {
+                "base"
+            };
+            std::fs::write(dir.join("expanded-model-catalog"), value).map_err(err)?;
+            Ok(Value::Null)
+        }
         "qa_capture" => {
             let name = data["name"].as_str().ok_or("Missing name")?;
             if ![

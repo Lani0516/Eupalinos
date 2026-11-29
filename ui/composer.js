@@ -63,9 +63,14 @@ export function enqueue(chat, job) {
 export function resumeQueue(chat) {
   armed.add(chat);
 }
-export function takeNext(chat) {
+export function takeNext(chat, provider) {
   if (!armed.has(chat)) return;
   const next = pending(chat).shift();
+  // Older queues copied the global Codex effort into Claude jobs, where it was ignored.
+  if (next && provider === "claude" && !Object.hasOwn(next, "speed")) {
+    next.effort = "";
+    next.speed = "standard";
+  }
   saveQueue(chat);
   return next;
 }

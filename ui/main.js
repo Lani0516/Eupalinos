@@ -1,3 +1,4 @@
+import { hasCatalog, liveChoice } from "./model-catalog.js";
 import { installChoiceFields } from "./choice-field.js";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -15,13 +16,7 @@ import {
   timeAgo,
   providers,
 } from "./common.js";
-import {
-  bindModelField,
-  modelCaption,
-  modelField,
-  newChoice,
-  optionsFor,
-} from "./model-choice.js";
+import { modelCaption, optionsFor } from "./model-choice.js";
 import { L, t, language } from "./locale.js";
 import {
   checkUpdates,
@@ -303,6 +298,28 @@ function composer() {
     focused = old && old === document.activeElement,
     range = focused ? [old.selectionStart, old.selectionEnd] : null;
   drawComposer(S, act, composer, nameOf(S.chat?.provider) || "CLI");
+  const trigger = $("#composer .model-control"),
+    chat = S.chat;
+  if (
+    trigger &&
+    chat &&
+    hasCatalog(chat.provider) &&
+    (!chat.model || !chat.effort || !chat.speed)
+  ) {
+    const choice = {
+      provider: chat.provider,
+      ...optionsFor(S.settings, chat.provider, chat),
+    };
+    const caption = trigger.innerHTML;
+    liveChoice(S.settings, choice, chat.root)
+      .then((next) => {
+        if (trigger.isConnected && trigger.innerHTML === caption)
+          trigger.innerHTML = modelCaption(next);
+      })
+      .catch((error) => {
+        if (trigger.isConnected) trigger.title = String(error);
+      });
+  }
   if (focused && $("#prompt")) {
     $("#prompt").focus({ preventScroll: true });
     $("#prompt").setSelectionRange(...range);
@@ -647,34 +664,13 @@ async function workspaceForm(repoId, attach = false) {
     },
   });
 }
-function newChatForm() {
-  const root = S.root,
-    space = S.space;
-  if (!root) throw Error(t("Open a workspace first"));
-  const initial = newChoice(S.settings, S.chat?.provider);
-  const d = modal(
-    "New chat",
-    modelField(initial),
-    async () => {
-      const options = selection();
-      const id = await call("new_chat", {
-        root: root.id,
-        provider: options.provider,
-        options,
-      });
-      d.close();
-      await load();
-      await navigate(space.id, root.id, id);
-      $("#prompt")?.focus();
-    },
-    "Start chat",
-  );
-  const selection = bindModelField(
-    d.querySelector("form"),
-    initial,
-    S,
-    editPresets,
-  );
+async function newChatForm() {
+  const { openNewChat } = await import("./model-picker.js");
+  openNewChat(S, editPresets, async (space, root, id) => {
+    await load();
+    await navigate(space, root, id);
+    $("#prompt")?.focus();
+  });
 }
 async function editPresets() {
   const draft = $("#dialog");
@@ -870,6 +866,7 @@ async function startTurn(
     if (starting.get(job.chat) === request) starting.delete(job.chat);
   }
 }
+const preparingModel = new Set();
 async function send(forceQueue = false) {
   const input = $("#prompt");
   if (!input || !S.chat) return;
@@ -885,11 +882,33 @@ async function send(forceQueue = false) {
   const prompt = [text, ...clips.map((c) => c.name + " — @" + c.path)]
     .filter(Boolean)
     .join("\n");
+  if (preparingModel.has(chat)) return;
+  preparingModel.add(chat);
+  let options;
+  try {
+    options = await liveChoice(
+      S.settings,
+      {
+        provider: S.chat.provider,
+        ...optionsFor(S.settings, S.chat.provider, S.chat),
+      },
+      root,
+    );
+  } finally {
+    preparingModel.delete(chat);
+  }
+  if (
+    S.chat?.id !== chat ||
+    $("#prompt")?.value.trim() !== text ||
+    JSON.stringify(parts(chat).map((p) => p.path)) !==
+      JSON.stringify(clips.map((p) => p.path))
+  )
+    return;
   const job = {
     chat,
     prompt,
     images: clips.filter((c) => c.mime.startsWith("image/")).map((c) => c.path),
-    ...optionsFor(S.settings, S.chat.provider, S.chat),
+    ...options,
     plan: S.plan,
   };
   const queued =
@@ -939,13 +958,13 @@ async function send(forceQueue = false) {
 }
 const draining = new Set();
 async function drainQueue(chat) {
-  const root = S.chats.find((c) => c.id === chat)?.root;
-  if (archiving.has(S.roots.find((r) => r.id === root)?.space)) return;
+  const owner = S.chats.find((c) => c.id === chat);
+  if (archiving.has(S.roots.find((r) => r.id === owner?.root)?.space)) return;
   if (draining.has(chat) || starting.has(chat)) return;
   draining.add(chat);
   try {
     while (!(await call("active")).includes(chat)) {
-      const next = takeNext(chat);
+      const next = takeNext(chat, owner?.provider);
       if (!next) break;
       try {
         await startTurn(next);
@@ -1441,31 +1460,8 @@ async function act(a, el) {
     case "pick-path":
       return inputPrompt("@" + path);
     case "agent-options": {
-      const chat = S.chat;
-      if (!chat) return;
-      const { openModelPicker } = await import("./model-picker.js");
-      const anchor = () =>
-        S.screen === "chat" &&
-        S.chat?.id === chat.id &&
-        $("#composer .model-control");
-      return openModelPicker({
-        anchor,
-        state: S,
-        rootId: chat.root,
-        choice: {
-          provider: chat.provider,
-          ...optionsFor(S.settings, chat.provider, chat),
-        },
-        async change(next) {
-          await call("chat_model", { chat: chat.id, options: next });
-          const saved = S.chats.find((c) => c.id === chat.id);
-          if (saved) Object.assign(saved, next);
-          if (anchor()) anchor().innerHTML = modelCaption(next);
-        },
-        returnFocus: () => anchor() && $("#prompt"),
-        manage: editPresets,
-        terminal: () => act("agent-terminal"),
-      });
+      const { openChatPicker } = await import("./model-picker.js");
+      return openChatPicker(S, editPresets, () => act("agent-terminal"));
     }
     case "term-menu":
       if (!S.root) return;

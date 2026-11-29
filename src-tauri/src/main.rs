@@ -120,7 +120,7 @@ async fn dispatch(
         }
         let _workspace_guard = git::archive::guard(&db,&dir,&op,&data)?;
         match op.as_str() {
-            "model_catalog" => Ok(json!(models::catalog(&db, &dir, arg(&data, "provider")?, data["root"].as_str(), data["model"].as_str())?)),
+            "model_catalog" => Ok(json!(models::catalog(&db, &dir, arg(&data, "provider")?, data["root"].as_str())?)),
             "workspace_signals"=>git::close::signals(&db,&data),
             "workspace_close_preview"=>git::close::preview(&db,arg(&data,"space")?),
             "space_edit" if data["field"]=="archived" => {

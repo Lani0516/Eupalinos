@@ -14,6 +14,7 @@ import {
   observeIdentity,
 } from "./identity.js";
 
+import { hasCatalog } from "./model-catalog.js";
 import { mountModelPresets } from "./model-presets.js";
 import { updatePresets } from "./model-choice.js";
 
@@ -387,7 +388,7 @@ export function createSettings(ctx) {
         return shortcuts(val("send_key", "enter"));
       case "models":
         return (
-          '<div class="model-presets"></div>' +
+          `<div class="model-presets"><p class="pref-note">${L("Available models, reasoning effort and speed", "可用模型、推理強度與速度")}</p></div>` +
           `<h2 class="pref-section">${L("Defaults when the preset list is empty", "預設清單空白時使用")}</h2>` +
           form(
             "provider",
@@ -399,9 +400,10 @@ export function createSettings(ctx) {
             "codex",
             Object.entries(providers),
           ) +
-          `<h2 class="pref-section">${L("Model overrides", "自訂模型")}</h2><div class="pref-list">${Object.entries(
+          `<details class="model-overrides-other"><summary>${L("Other agent model overrides", "其他代理的自訂模型")}</summary><div class="pref-list">${Object.entries(
             providers,
           )
+            .filter(([k]) => !hasCatalog(k))
             .map(([k, n]) => {
               const model = val("model_" + k, s.settings.model || "");
               return `<details class="model-override"><summary><span>${n}</span><span data-model-value="${k}">${esc(model || t("CLI default"))}</span>${icon("ChevronDown", 14)}</summary>${line(
@@ -413,20 +415,7 @@ export function createSettings(ctx) {
                 input("model_" + k, model, n, t("CLI default")),
               )}</details>`;
             })
-            .join("")}</div>` +
-          form(
-            "effort",
-            L("Codex reasoning effort", "Codex 推理強度"),
-            "",
-            "",
-            [
-              ["", t("CLI default")],
-              ["low", L("Low", "低")],
-              ["medium", L("Medium", "中")],
-              ["high", L("High", "高")],
-              ["xhigh", L("Extra high", "極高")],
-            ],
-          )
+            .join("")}</div></details>`
         );
       case "artifacts":
         return (

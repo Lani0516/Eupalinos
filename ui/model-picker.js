@@ -1,8 +1,29 @@
-import { agentLogo, esc, icon, providers, toast } from "./common.js";
+import {
+  $,
+  call,
+  modal,
+  agentLogo,
+  esc,
+  icon,
+  providers,
+  toast,
+} from "./common.js";
 import { L, t } from "./locale.js";
 import { bindModelDrag, grip, movePreset } from "./model-order.js";
-import { catalog, modelInfo, validModelId } from "./model-catalog.js";
 import {
+  catalog,
+  hasCatalog,
+  chooseModel,
+  resolveChoice,
+  liveChoice,
+  modelInfo,
+  validModelId,
+} from "./model-catalog.js";
+import {
+  bindModelField,
+  modelField,
+  newChoice,
+  modelCaption,
   effortName,
   optionSummary,
   optionsFor,
@@ -13,8 +34,13 @@ import {
 } from "./model-choice.js";
 
 const normalize = (s) => s.toLocaleLowerCase().replace(/[\s_.-]+/g, "");
-const row = (key, value, label, { mark = "", detail = "", checked } = {}) =>
-  `<button type="button" class="model-row" data-${key}="${esc(value)}" ${checked === undefined ? "" : `aria-pressed="${checked}"`}>${mark}<span>${esc(label)}</span>${detail ? `<small>${esc(detail)}</small>` : ""}${checked ? icon("Check", 15) : ""}</button>`;
+const row = (
+  key,
+  value,
+  label,
+  { mark = "", detail = "", checked, disabled = false } = {},
+) =>
+  `<button type="button" class="model-row" ${disabled ? "disabled" : ""} data-${key}="${esc(value)}" ${checked === undefined ? "" : `aria-pressed="${checked}"`}>${mark}<span>${esc(label)}</span>${detail ? `<small>${esc(detail)}</small>` : ""}${checked ? icon("Check", 15) : ""}</button>`;
 
 export function openModelPicker({
   anchor,
@@ -47,6 +73,7 @@ export function openModelPicker({
     presets(state.settings).filter(
       (p) => allowProvider || p.provider === current.provider,
     );
+  const managed = () => hasCatalog(current.provider);
   const info = () => modelInfo(items, current.model);
   const labelOf = (id) => titleFor(id, current.provider);
   const matches = (text, q) => normalize(text).includes(normalize(q));
@@ -125,7 +152,7 @@ export function openModelPicker({
       const effort = page === "efforts";
       const key = effort ? "effort" : "speed",
         label = effort ? effortName : speedName;
-      for (const value of ["", ...(info()?.[page] || [])])
+      for (const value of info()?.[page] || [])
         if (matches(value + label(value), query))
           rows.push(
             row(key, value, label(value), { checked: current[key] === value }),
@@ -142,31 +169,52 @@ export function openModelPicker({
     } else {
       const saved = allPresets();
       for (const p of saved) {
+        const metadata =
+          p.provider === current.provider && modelInfo(items, p.model);
+        const shown = metadata
+          ? {
+              ...p,
+              effort: p.effort || metadata.defaultEffort,
+              speed: p.speed || "standard",
+            }
+          : p;
+        const unavailable =
+          managed() &&
+          p.provider === current.provider &&
+          !loading &&
+          items.length > 0 &&
+          (!metadata ||
+            (p.effort && !metadata.efforts.includes(p.effort)) ||
+            (p.speed && !metadata.speeds.includes(p.speed)));
         const label = titleFor(p.model, p.provider);
         if (
           matches(
-            [p.model, label, optionSummary(p), p.provider].join(" "),
+            [p.model, label, optionSummary(shown), p.provider].join(" "),
             query,
           )
         )
           rows.push(
             row("preset", p.id, label, {
               mark: grip() + agentLogo(p.provider),
-              detail: optionSummary(p),
-              checked: saved.find(selected)?.id === p.id,
+              detail: unavailable
+                ? L("Unavailable", "已不可用")
+                : optionSummary(shown),
+              disabled: unavailable,
+              checked: selected(shown),
             }),
           );
       }
       if (!saved.length || query || page === "catalog") {
         const known = new Map(items.map((m) => [m.id, m.label]));
-        for (const id of [
-          current.model,
-          state.settings["model_" + current.provider],
-          ...state.chats
-            .filter((c) => c.provider === current.provider)
-            .map((c) => c.model),
-        ])
-          if (id && !known.has(id)) known.set(id, labelOf(id));
+        if (!managed())
+          for (const id of [
+            current.model,
+            state.settings["model_" + current.provider],
+            ...state.chats
+              .filter((c) => c.provider === current.provider)
+              .map((c) => c.model),
+          ])
+            if (id && !known.has(id)) known.set(id, labelOf(id));
         for (const [id, label] of known) {
           if (matches(id + " " + label, query))
             rows.push(
@@ -176,14 +224,14 @@ export function openModelPicker({
               }),
             );
         }
-        if (validModelId(query) && !known.has(query))
+        if (!managed() && validModelId(query) && !known.has(query))
           rows.push(
             row("model", query, query, {
               mark: icon("Plus"),
               detail: L("Use model ID", "使用模型 ID"),
             }),
           );
-        if (!query)
+        if (!managed() && !query)
           rows.push(
             row("model", "", t("CLI default"), {
               mark: icon("Cpu"),
@@ -201,11 +249,13 @@ export function openModelPicker({
         rows.push(
           `<p role="status">${L("Loading models…", "正在載入模型⋯")}</p>`,
         );
-      if (error && (!saved.length || page === "catalog" || query))
-        rows.push(
-          `<p role="status" title="${esc(error)}">${L("Catalog unavailable. Enter a model ID or retry.", "無法載入模型清單。可輸入模型 ID 或重試。")}</p>` +
-            row("retry", "", t("Refresh"), { mark: icon("RefreshCw") }),
-        );
+      if (error)
+        rows.push(`<p role="status" title="${esc(error)}">${esc(error)}</p>`);
+    }
+    const refresh = panel.querySelector("[data-retry]");
+    if (refresh) {
+      refresh.disabled = loading;
+      refresh.setAttribute("aria-busy", String(loading));
     }
     panel.querySelector(".model-results").innerHTML =
       rows.join("") || `<p role="status">${t("No matches.")}</p>`;
@@ -218,14 +268,17 @@ export function openModelPicker({
   }
   function draw() {
     const root = page === "models";
+    const findModel = managed()
+      ? L("Search models", "搜尋模型")
+      : L("Search models or enter an ID", "搜尋模型或輸入 ID");
     const searchLabel = {
-      models: L("Search models or enter an ID", "搜尋模型或輸入 ID"),
-      catalog: L("Search models or enter an ID", "搜尋模型或輸入 ID"),
+      models: findModel,
+      catalog: findModel,
       providers: L("Search agents", "搜尋代理"),
       efforts: L("Choose effort", "選擇推理強度"),
       speeds: L("Choose speed", "選擇速度"),
     }[page];
-    panel.innerHTML = `${!root ? row("page", "models", t("Back"), { mark: icon("ArrowLeft", 14) }) : ""}<label class="model-search">${icon("Search", 16)}<input autofocus type="search" aria-label="${searchLabel}" placeholder="${searchLabel}" spellcheck="false" autocomplete="off"></label><div class="model-results"></div><div class="model-controls"></div>${root ? `<div class="model-foot"><button type="button" data-manage>${icon("Settings2", 14)}${L("Edit presets", "編輯預設模型")}</button>${terminal ? `<button type="button" data-terminal>${icon("SquareTerminal", 14)}${t("Interactive agent CLI")}</button>` : ""}</div>` : ""}`;
+    panel.innerHTML = `${!root ? row("page", "models", t("Back"), { mark: icon("ArrowLeft", 14) }) : ""}<label class="model-search">${icon("Search", 16)}<input autofocus type="search" aria-label="${searchLabel}" placeholder="${searchLabel}" spellcheck="false" autocomplete="off"></label><div class="model-results"></div><div class="model-controls"></div>${root || page === "catalog" ? `<div class="model-foot">${managed() ? `<button type="button" data-retry title="${t("Refresh")}">${icon("RefreshCw", 14)}${t("Refresh")}</button>` : ""}<button type="button" data-manage>${icon("Settings2", 14)}${L("Edit presets", "編輯預設模型")}</button>${terminal ? `<button type="button" data-terminal>${icon("SquareTerminal", 14)}${t("Interactive agent CLI")}</button>` : ""}</div>` : ""}`;
     const input = panel.querySelector("input");
     input.oninput = results;
     results();
@@ -244,9 +297,17 @@ export function openModelPicker({
       const models = await catalog(current.provider, state.settings, {
         refresh,
         root: rootId,
-        model: current.model,
       });
-      if (generation === request) items = models;
+      if (generation === request) {
+        items = models;
+        if (managed()) {
+          try {
+            current = resolveChoice(current, models);
+          } catch (e) {
+            error = String(e);
+          }
+        }
+      }
     } catch (err) {
       if (generation === request) error = String(err);
     }
@@ -263,6 +324,7 @@ export function openModelPicker({
     if (busy) return;
     busy = true;
     try {
+      next = await liveChoice(state.settings, next, rootId);
       await change(next);
       const changedProvider = current.provider !== next.provider;
       current = next;
@@ -365,12 +427,11 @@ export function openModelPicker({
     }
     if ("model" in d) {
       const m = modelInfo(items, d.model);
-      return apply({
-        ...current,
-        model: d.model,
-        effort: m?.efforts.includes(current.effort) ? current.effort : "",
-        speed: m?.speeds.includes(current.speed) ? current.speed : "",
-      });
+      if (managed()) {
+        if (m) return apply(chooseModel(current, m));
+        return;
+      }
+      return apply({ ...current, model: d.model, effort: "", speed: "" });
     }
     if ("effort" in d) return apply({ ...current, effort: d.effort }, true);
     if ("speed" in d) return apply({ ...current, speed: d.speed }, true);
@@ -412,7 +473,7 @@ export function openModelPicker({
     const input = panel.querySelector("input");
     const rows = [
       ...panel.querySelectorAll(
-        ".model-results button,.model-controls button,.model-foot button",
+        ".model-results button:not(:disabled),.model-controls button:not(:disabled),.model-foot button:not(:disabled)",
       ),
     ];
     if (e.key === "Enter" && e.target === input) {
@@ -441,4 +502,59 @@ export function openModelPicker({
   );
   window.addEventListener("resize", position, { signal: abort.signal });
   fetchModels();
+}
+
+export function openNewChat(state, manage, enter) {
+  const root = state.root,
+    space = state.space;
+  if (!root) throw Error(t("Open a workspace first"));
+  const initial = newChoice(state.settings, state.chat?.provider);
+  const d = modal(
+    "New chat",
+    modelField(initial),
+    async () => {
+      const options = await selection();
+      const id = await call("new_chat", {
+        root: root.id,
+        provider: options.provider,
+        options,
+      });
+      d.close();
+      await enter(space.id, root.id, id);
+    },
+    "Start chat",
+  );
+  const selection = bindModelField(
+    d.querySelector("form"),
+    initial,
+    state,
+    manage,
+    root.id,
+  );
+}
+export function openChatPicker(state, manage, terminal) {
+  const chat = state.chat;
+  if (!chat) return;
+  const anchor = () =>
+    state.screen === "chat" &&
+    state.chat?.id === chat.id &&
+    $("#composer .model-control");
+  openModelPicker({
+    anchor,
+    state,
+    rootId: chat.root,
+    choice: {
+      provider: chat.provider,
+      ...optionsFor(state.settings, chat.provider, chat),
+    },
+    async change(next) {
+      await call("chat_model", { chat: chat.id, options: next });
+      const saved = state.chats.find((c) => c.id === chat.id);
+      if (saved) Object.assign(saved, next);
+      if (anchor()) anchor().innerHTML = modelCaption(next);
+    },
+    returnFocus: () => anchor() && $("#prompt"),
+    manage,
+    terminal,
+  });
 }

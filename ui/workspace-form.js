@@ -85,10 +85,10 @@ export function openWorkspaceForm({
     values.branch =
       branch.value.trim() || (attaching ? branch.placeholder : "");
     if (!attaching) values.agentNaming = true;
-    const options = selection();
     closePicker();
-    let result;
+    let result, options;
     try {
+      options = await selection();
       result = await create({ ...values, options });
     } catch (e) {
       if (

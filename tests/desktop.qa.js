@@ -334,18 +334,19 @@
       "Search matches control labels",
     );
     await click('.pref-result[data-page="models"]');
-    await click('.model-override:has([data-pref="model_claude"]) summary');
-    await choice('[data-pref="model_claude"]', "fixture-model");
+    await click(".model-overrides-other > summary");
+    await click('.model-override:has([data-pref="model_cursor"]) summary');
+    await choice('[data-pref="model_cursor"]', "fixture-model");
     assert(
-      el('[data-model-value="claude"]').textContent === "fixture-model" &&
+      el('[data-model-value="cursor"]').textContent === "fixture-model" &&
         (await call("state")).settings.some(
-          (x) => x.key === "model_claude" && x.value === "fixture-model",
+          (x) => x.key === "model_cursor" && x.value === "fixture-model",
         ),
       "A provider model override updates its summary and saved setting",
     );
-    await choice('[data-pref="model_claude"]', "");
+    await choice('[data-pref="model_cursor"]', "");
     assert(
-      el('[data-model-value="claude"]').textContent === "CLI default",
+      el('[data-model-value="cursor"]').textContent === "CLI default",
       "Clearing the model override restores the CLI default",
     );
     text(el("#settings-search"), "reasoning");

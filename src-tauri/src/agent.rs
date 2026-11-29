@@ -399,8 +399,8 @@ pub fn start(
     }
     let started_ms = activity::now_ms();
     let launch = (|| {
-        let options = Options::read(&provider, v)?;
-        crate::models::check_accelerated(&db, &data, &provider, &root, &options)?;
+        let mut options = crate::models::for_turn(&db, &key, &provider, v)?;
+        crate::models::resolve_for_launch(&db, &data, &provider, &root, &mut options)?;
         if let Some(request) = crate::git::naming_request(&db, &root, &key, &prompt)? {
             notify(&app, &key);
             if let Some(saved) = &request.saved_session {
@@ -476,6 +476,9 @@ pub fn start(
         let save = (|| {
             let tx = db.unchecked_transaction().map_err(err)?;
             let seq = db::add_message(&tx, &key, "user", &prompt)?;
+            if matches!(provider.as_str(), "codex" | "claude") {
+                crate::models::remember_resolved(&tx, &key, &options)?;
+            }
             tx.execute(
                 "INSERT INTO agent_turns(seq,started_ms) VALUES(?,?)",
                 rusqlite::params![seq, started_ms],

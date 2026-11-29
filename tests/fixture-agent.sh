@@ -1,23 +1,20 @@
 #!/bin/sh
 # A deterministic Codex JSONL peer for desktop tests; no model or account needed.
 set -eu
-if [ "$*" = "debug models" ]; then
-    cat <<'JSON'
-{"models":[
- {"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","visibility":"list","supported_reasoning_levels":[{"effort":"medium"},{"effort":"max"},{"effort":"ultra"}],"service_tiers":[{"id":"priority"},{"id":"ultrafast"}]},
- {"slug":"gpt-6.2-astra","display_name":"GPT-6.2 Astra","visibility":"list","supported_reasoning_levels":[{"effort":"high"},{"effort":"max"}],"service_tiers":[{"id":"priority"}]},
- {"slug":"hidden-model","visibility":"hide"}]}
-JSON
-    exit 0
-fi
+if [ "${1:-}" = "app-server" ]; then exec python3 "$(dirname "$0")/fixture-model-api.py" codex; fi
 prompt=$(cat)
 case "$prompt" in
  *'"subtype":"initialize"'*)
-    echo '{"type":"control_response","response":{"request_id":"models","subtype":"success","response":{"models":[{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","supportedEffortLevels":["low","medium","high","xhigh","max"],"supportsFastMode":true},{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5","supportedEffortLevels":["low","high"]}]}}}'
-    exit 0 ;;
+    exec python3 "$(dirname "$0")/fixture-model-api.py" claude ;;
 esac
+session=""
+previous=""
+for token do
+    if [ "$token" = "-" ]; then session=$previous; fi
+    previous=$token
+done
 case "$prompt" in
-  "Check model options"|"Check resumed model options")
+  "Check model options"|"Check resumed model options"|"Check a newly advertised effort")
     echo '{"type":"thread.started","thread_id":"44444444-4444-4444-8444-444444444444"}'
     # Echo exact argv to the isolated transcript so QA can check what reached the process.
     python3 -c 'import json,sys; print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":json.dumps(sys.argv[1:])}}))' "$@"
@@ -36,7 +33,7 @@ case "$prompt" in
 esac
 if [ "$prompt" = "Brief fixture turn" ]; then
     if [ "$(git branch --show-current)" = "topic/keyboard-navigation-2" ]; then
-        case "$*" in *"resume --json 33333333-3333-4333-8333-333333333333 -"*) ;; *) exit 4;; esac
+        test "$session" = "33333333-3333-4333-8333-333333333333"
     fi
     sleep 1
     printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Brief turn finished."}}'
@@ -52,7 +49,8 @@ if [ "$prompt" = "Hold this fixture turn" ]; then
     exit 0
 fi
 case "$*" in
-  *"resume --json 11111111-1111-4111-8111-111111111111 -"*)
+  *"resume --json "*)
+    [ "$session" = "11111111-1111-4111-8111-111111111111" ] || exit 2
     echo '{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"I found where the workspace selection resets. I’ll update the navigation file and check the diff."}}'
     echo '{"type":"item.started","item":{"type":"file_change","id":"edit","changes":[{"kind":"update","path":"src/navigation.ts"}]}}'
     printf '%s\n' 'export const activeWorkspace = "navigation";' > src/navigation.ts

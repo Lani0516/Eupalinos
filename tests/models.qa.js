@@ -216,8 +216,87 @@ window.qaModels = async ({
   await click('[data-page="appearance"]');
   await click('[data-choice="theme"][data-value="slate"]');
   await click('[data-page="models"]');
+  await get(`[data-add-model="${astra}"]`);
+  assert(
+    !el('[data-add-model="gpt-fixture-next"]'),
+    "Initial paginated Codex catalog contains only current entries",
+  );
+  await click('[data-x="back"]');
+  await click('#nav [data-action="create"]');
+  await until(
+    () =>
+      el("#dialog .model-control")?.textContent.includes("GPT-6.2 Sol") &&
+      el("#dialog .model-control").textContent.includes("中等"),
+    "Resolve empty loadout to an explicit Codex model and effort",
+  );
+  await press("#dialog .model-control");
+  await get(`#model-picker [data-model="${sol}"]`);
+  assert(
+    !el('#model-picker [data-model=""]'),
+    "A fresh workspace offers concrete models without a default placeholder",
+  );
+  await press('#model-picker [data-page="efforts"]');
+  assert(
+    !el('#model-picker [data-effort=""]') &&
+      !!el('#model-picker [data-effort="ultra"]'),
+    "Codex effort choices come directly from that model",
+  );
+  escape();
+  await press("#dialog .model-control");
+  await press('#model-picker [data-page="providers"]');
+  await press('#model-picker [data-provider="claude"]');
+  await until(
+    () =>
+      el("#dialog .model-control")?.textContent.includes("Opus 5.5") &&
+      el("#dialog .model-control").textContent.includes("中等"),
+    "Claude reports its resolved default alias and a concrete supported effort",
+  );
+  escape();
+  await click('#dialog [data-action="dismiss"]');
+  await action("preferences");
+  await click('[data-page="models"]');
+  await get(`[data-add-model="${astra}"]`);
+  await call("qa_model_catalog_version", { expanded: true });
+  await press('[data-edit="refresh"]');
+  const futureCodex = await get('[data-add-model="gpt-fixture-next"]');
+  assert(
+    futureCodex.textContent.includes("novel-test"),
+    "Refresh discovers a new Codex model and a previously unknown effort on page two",
+  );
+  await press('[data-add-model="gpt-fixture-next"]');
+  await waitSaved(
+    (a) => a[0]?.effort === "novel-test" && a[0].speed === "standard",
+  );
+  assert(
+    el('[data-option="effort"]').textContent.includes("novel-test") &&
+      (await offered('[data-option="effort"]')).join() === "low,novel-test",
+    "A new provider effort is rendered verbatim and saved without an application update",
+  );
+  await press('[data-edit="remove"]');
+  await waitSaved((a) => !a.length);
+  await press('[data-source="claude"]');
+  await press('[data-edit="refresh"]');
+  await press('[data-add-model="claude-fixture-next"]');
+  await waitSaved(
+    (a) => a[0]?.model === "claude-fixture-next" && a[0].effort === "low",
+  );
+  await changeChoice('[data-option="effort"]', "adaptive-test");
+  await waitSaved((a) => a[0]?.effort === "adaptive-test");
+  assert(
+    true,
+    "Claude catalog changes and new effort names reach settings without a restart",
+  );
+  await press('[data-edit="remove"]');
+  await waitSaved((a) => !a.length);
+  await press('[data-source="codex"]');
   await press(`[data-add-model="${astra}"]`);
-  await waitSaved((a) => a.length === 1);
+  await waitSaved(
+    (a) =>
+      a.length === 1 &&
+      a[0].model === astra &&
+      a[0].effort === "high" &&
+      a[0].speed === "standard",
+  );
   assert(
     !el('[data-add-model="hidden-model"]'),
     "Hidden catalog entries stay out of the settings library",
@@ -255,7 +334,8 @@ window.qaModels = async ({
   await press('[data-add-model="claude-sonnet-5-5"]');
   await waitSaved((a) => a.length === 4);
   assert(
-    !(await offered('[data-option="speed"]')).includes("fast") &&
+    el('[data-option="speed"]').disabled &&
+      el('[data-option="speed"]').value === "standard" &&
       !(await offered('[data-option="effort"]')).includes("max"),
     "Claude choices follow per-model capabilities",
   );
@@ -379,6 +459,28 @@ window.qaModels = async ({
   await call("qa_capture", { name: "model-picker" });
   await press(await preset(astra));
   await checkArgs("Check resumed model options", false, "fast", "max", astra);
+  await press("#composer .model-control");
+  await press('#model-picker [data-page="catalog"]');
+  await call("qa_model_catalog_version", { expanded: false });
+  await press("#model-picker [data-retry]");
+  await until(
+    () =>
+      !el('#model-picker [data-model="gpt-fixture-next"]') &&
+      el('#model-picker [data-model="gpt-6.2-sol"]'),
+    "Quick picker removes retired models after refresh",
+  );
+  await call("qa_model_catalog_version", { expanded: true });
+  await press("#model-picker [data-retry]");
+  await press('#model-picker [data-model="gpt-fixture-next"]');
+  await checkArgs(
+    "Check a newly advertised effort",
+    false,
+    "default",
+    "novel-test",
+    "gpt-fixture-next",
+  );
+  await press("#composer .model-control");
+  await press(await preset(astra));
   await action("newchat");
   assert(
     el("#dialog .model-control").textContent.includes("Sol"),

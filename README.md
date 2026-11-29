@@ -45,11 +45,15 @@ GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的�
 
 **Usage** 和輸入框上方只顯示 CLI 實際回報的資訊。用量頁可依代理查看輸入與輸出 token，破折號代表缺少回報值。新聊天的輸入框會先留給草稿，有數據後才出現用量列。**Agents** 可覆寫執行檔位置。
 
-在 **設定 → 預設模型** 可將可用模型拖到上方、點選模型加入，或用方向按鈕更改順序。選取預設後可設定推理強度和速度。第一項會用於新聊天與新工作區。聊天輸入框的模型選單可切換同一代理的模型，下一則訊息會採用所選設定。清單留空時沿用原有的代理預設。
+在 **設定 → 預設模型** 可將可用模型拖到上方、點選模型加入，或用方向按鈕更改順序。選取預設後可設定推理強度和速度。第一項會用於新聊天與新工作區。聊天輸入框的模型選單可切換同一代理的模型，下一則訊息會採用所選設定。清單留空時，Codex 與 Claude Code 會先顯示帳號建議的具體模型與可用強度。
 
-Codex 的速度選項來自目前 CLI 回報的模型清單。**Ultra** 是推理強度，**Ultrafast** 是速度，兩者可以分開選擇。Pro 200 的 Ultrafast 支援 GPT-6.2 Sol。Pro 500 另支援 GPT-6.2 Astra、GPT-6 Astra 與 GPT-6.1 Sol。[OpenAI 方案與模型說明](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
+模型選單及「預設模型」都能重新整理。Codex 透過 App Server 的 `model/list` 分頁取得模型 ID、可用推理強度、建議強度及服務層級。選單依回應顯示新增的模型與強度。第一次選取模型會使用回應中的建議強度，速度從標準開始。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
 
-Claude Code 的清單取自 CLI 初始化回應中的模型、推理強度和 Fast 能力。使用 Fast 仍取決於帳號或組織權限。訂閱方案使用 Fast 會消耗額外點數。[Claude Code 推理強度](https://code.claude.com/docs/en/model-config) · [Fast 模式](https://code.claude.com/docs/en/fast-mode)
+Codex 的速度選項來自目前帳號回報的模型清單。**Ultra** 是推理強度，**Ultrafast** 是速度，兩者可以分開選擇。Pro 200 的 Ultrafast 支援 GPT-6.2 Sol。Pro 500 另支援 GPT-6.2 Astra、GPT-6 Astra 與 GPT-6.1 Sol。[OpenAI 方案與模型說明](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
+
+Claude Code 使用 Agent SDK `supportedModels()` 對應的初始化回應，讀取此登入環境開放的模型、具體版本及各自的 `supportedEffortLevels`。如果回應未指定建議強度，Eupalinos 先選該模型支援的 `medium`，其次為第一個可用強度。現有選取失效時會提示重新選擇。兩個代理均沿用現有登入方式。[Claude Agent SDK 模型資訊](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo)
+
+Claude Code 的 Fast 能力也取自模型回應。使用 Fast 仍取決於帳號或組織權限。訂閱方案使用 Fast 會消耗額外點數。[Claude Code 推理強度](https://code.claude.com/docs/en/model-config) · [Fast 模式](https://code.claude.com/docs/en/fast-mode)
 
 ## 資料與操作
 

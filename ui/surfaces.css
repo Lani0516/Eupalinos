@@ -2308,3 +2308,20 @@ summary:focus-visible {
   padding: 6px 10px;
   color: var(--red);
 }
+
+.catalog-efforts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.model-overrides-other {
+  margin-top: 18px;
+  color: var(--muted);
+}
+.model-overrides-other > summary {
+  cursor: pointer;
+  font-size: 13px;
+}

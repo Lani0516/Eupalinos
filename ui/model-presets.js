@@ -2,7 +2,13 @@ import { choiceField } from "./choice-field.js";
 import { agentLogo, esc, icon, providers, toast } from "./common.js";
 import { bindModelDrag, grip, movePreset } from "./model-order.js";
 import { L, t } from "./locale.js";
-import { catalog, modelInfo, validModelId } from "./model-catalog.js";
+import {
+  catalog,
+  hasCatalog,
+  chooseModel,
+  modelInfo,
+  validModelId,
+} from "./model-catalog.js";
 import {
   effortName,
   optionSummary,
@@ -31,12 +37,21 @@ export function mountModelPresets(root, state, update) {
   const slots = root.querySelector(".preset-slots"),
     editor = root.querySelector(".preset-editor");
   const search = root.querySelector("input");
+  function effective(p) {
+    if (!hasCatalog(p.provider)) return p;
+    const model = modelInfo(entries.get(p.provider) || [], p.model);
+    return {
+      ...p,
+      effort: p.effort || model?.defaultEffort || "",
+      speed: p.speed || "standard",
+    };
+  }
   function paintSlots() {
     const all = rows();
     if (!all.some((p) => p.id === selected)) selected = all[0]?.id;
     const cells = all.map(
       (p, i) =>
-        `<button type="button" class="preset-slot" data-slot="${i}" data-preset-id="${esc(p.id)}" aria-pressed="${selected === p.id}" title="${esc(p.model)}"><span class="preset-slot-head">${agentLogo(p.provider)}${i === 0 ? `<small>${t("Default")}</small>` : ""}${grip()}</span><strong>${esc(title(p))}</strong><small>${esc(optionSummary(p) || t("CLI default"))}</small></button>`,
+        `<button type="button" class="preset-slot" data-slot="${i}" data-preset-id="${esc(p.id)}" aria-pressed="${selected === p.id}" title="${esc(p.model)}"><span class="preset-slot-head">${agentLogo(p.provider)}${i === 0 ? `<small>${t("Default")}</small>` : ""}${grip()}</span><strong>${esc(title(p))}</strong><small>${esc(optionSummary(effective(p)) || t("CLI default"))}</small></button>`,
     );
     for (let i = all.length; i < Math.max(5, all.length + 1); ++i) {
       if (i === all.length)
@@ -51,8 +66,13 @@ export function mountModelPresets(root, state, update) {
     slots.innerHTML = cells.join("");
     paintEditor();
   }
-  function selectField(key, label, values, current, format) {
-    const items = ["", ...values].map((value) => [value, format(value)]);
+  function selectField(key, label, values, current, format, managed, missing) {
+    if (managed && !values.length)
+      return `<label>${label}<small class="preset-note">${esc(missing)}</small></label>`;
+    const items = (managed ? values : ["", ...values]).map((value) => [
+      value,
+      value ? format(value) : t("CLI default"),
+    ]);
     if (current && !values.includes(current))
       items.push([
         current,
@@ -70,7 +90,16 @@ export function mountModelPresets(root, state, update) {
       return;
     }
     const model = modelInfo(entries.get(p.provider) || [], p.model);
-    editor.innerHTML = `<div class="preset-edit-head"><strong>${esc(title(p))}</strong><span class="spacer"></span>${action("earlier", "ArrowLeft", L("Move earlier", "向前移動"), i === 0)}${action("later", "ArrowRight", L("Move later", "向後移動"), i === all.length - 1)}${action("remove", "Trash2", L("Remove preset", "移除預設"))}</div><div class="preset-fields">${selectField("effort", L("Effort", "推理強度"), model?.efforts || [], p.effort, effortName)}${selectField("speed", L("Speed", "速度"), model?.speeds || [], p.speed, speedName)}</div>
+    const explicit = effective(p),
+      managed = hasCatalog(p.provider);
+    const missing = model
+      ? L("Not supported", "此模型未提供")
+      : errors.has(p.provider)
+        ? L("Catalog unavailable", "無法讀取清單")
+        : entries.has(p.provider)
+          ? L("Model unavailable", "模型目前無法使用")
+          : L("Loading…", "讀取中⋯");
+    editor.innerHTML = `<div class="preset-edit-head"><strong>${esc(title(p))}</strong><span class="spacer"></span>${action("earlier", "ArrowLeft", L("Move earlier", "向前移動"), i === 0)}${action("later", "ArrowRight", L("Move later", "向後移動"), i === all.length - 1)}${action("remove", "Trash2", L("Remove preset", "移除預設"))}</div><div class="preset-fields">${selectField("effort", L("Effort", "推理強度"), model?.efforts || [], explicit.effort, effortName, managed, missing)}${selectField("speed", L("Speed", "速度"), model?.speeds || [], explicit.speed, speedName, managed, missing)}</div>
     ${p.provider === "claude" && model?.speeds.includes("fast") ? `<small class="preset-note">${L("Claude Fast uses usage credits and requires account access.", "Claude Fast 需要帳號權限，並會使用額外點數。")}</small>` : ""}`;
   }
   function paintCatalog() {
@@ -82,19 +111,25 @@ export function mountModelPresets(root, state, update) {
           `<button type="button" data-source="${id}" aria-pressed="${provider === id}">${agentLogo(id)}${esc(name)}</button>`,
       )
       .join("");
+    const managed = hasCatalog(provider);
+    const hint = managed
+      ? L("Search available models", "搜尋可用模型")
+      : L("Search models or enter an ID", "搜尋模型或輸入 ID");
+    search.placeholder = hint;
+    search.setAttribute("aria-label", hint);
     const q = query.trim();
     const list = entries.get(provider) || [];
     const normalize = (s) => s.toLowerCase().replace(/[\s._-]+/g, "");
     const options = list.filter((m) =>
       normalize(m.label + m.id).includes(normalize(q)),
     );
-    if (validModelId(q) && !modelInfo(list, q))
+    if (!managed && validModelId(q) && !modelInfo(list, q))
       options.push({ id: q, label: q });
     const problem = errors.get(provider);
     const pending = !entries.has(provider) && !problem;
     root.querySelector(".preset-catalog").innerHTML =
       (problem
-        ? `<p role="status" title="${esc(problem)}">${L("Couldn’t load this CLI’s models. Enter an ID or refresh.", "無法讀取此 CLI 的模型清單。可輸入模型 ID 或重新整理。")}</p>`
+        ? `<p role="status" title="${esc(problem)}">${L("Couldn’t read the model catalog. Check your sign-in and refresh.", "無法讀取模型清單，請確認登入狀態後重新整理。")}</p>`
         : "") +
       (pending
         ? `<p role="status">${L("Loading models…", "正在載入模型⋯")}</p>`
@@ -102,7 +137,7 @@ export function mountModelPresets(root, state, update) {
       options
         .map(
           (m) =>
-            `<button type="button" data-add-model="${esc(m.id)}" title="${esc(m.id)}" aria-label="${esc(L("Add ", "加入 ") + m.label)}">${grip()}<span>${esc(m.label)}</span>${rows().some((p) => p.provider === provider && p.model === m.id) ? icon("Check", 14) : ""}${icon("Plus", 14)}</button>`,
+            `<button type="button" data-add-model="${esc(m.id)}" title="${esc(m.id)}" aria-label="${esc(L("Add ", "加入 ") + m.label)}">${grip()}<span>${esc(m.label)}</span>${managed && m.efforts?.length ? `<small class="catalog-efforts" title="${esc(m.efforts.join(" · "))}">${esc(m.efforts.map(effortName).join(" · "))}</small>` : ""}${rows().some((p) => p.provider === provider && p.model === m.id) ? icon("Check", 14) : ""}${icon("Plus", 14)}</button>`,
         )
         .join("") +
       (!pending && !problem && !options.length
@@ -111,17 +146,18 @@ export function mountModelPresets(root, state, update) {
   }
   async function load(refresh = false) {
     const version = ++revision;
+    const refreshButton = root.querySelector('[data-edit="refresh"]');
+    refreshButton.disabled = true;
     const preset = rows().find((p) => p.id === selected);
     const selectedInfo = () =>
       preset && modelInfo(entries.get(preset.provider) || [], preset.model);
     const previous = JSON.stringify(selectedInfo());
-    const ids = new Set([provider, preset?.provider].filter(Boolean));
+    const ids = new Set([provider, ...rows().map((p) => p.provider)]);
     await Promise.all(
       [...ids].map(async (id) => {
         try {
           const list = await catalog(id, state.settings, {
             refresh,
-            model: preset?.provider === id ? preset.model : null,
           });
           if (version !== revision || !root.isConnected) return;
           entries.set(id, list);
@@ -134,7 +170,15 @@ export function mountModelPresets(root, state, update) {
       }),
     );
     if (version === revision && root.isConnected) {
+      refreshButton.disabled = false;
       paintCatalog();
+      // Legacy presets may have no stored effort. Update captions from the reply without replacing buttons.
+      for (const slot of slots.querySelectorAll("[data-preset-id]")) {
+        const item = rows().find((p) => p.id === slot.dataset.presetId);
+        if (item)
+          slot.lastElementChild.textContent =
+            optionSummary(effective(item)) || t("CLI default");
+      }
       // A background refresh with identical capabilities should keep an open field anchored.
       if (JSON.stringify(selectedInfo()) !== previous) paintEditor();
     }
@@ -153,19 +197,15 @@ export function mountModelPresets(root, state, update) {
   }
   function add(model, index) {
     const id = crypto.randomUUID(),
-      p = { id, provider, model, effort: "", speed: "" };
+      entry = modelInfo(entries.get(provider) || [], model);
+    if (hasCatalog(provider) && !entry) return;
+    const p = { id, provider, model, effort: "", speed: "" };
+    if (entry) Object.assign(p, chooseModel(p, entry));
     selected = id;
     addAt = null;
     return edit((all) => {
       all.splice(Math.min(index ?? all.length, all.length), 0, p);
-    }, `[data-preset-id="${id}"]`).then(() => {
-      if (
-        root.isConnected &&
-        p.provider === "claude" &&
-        !modelInfo(entries.get(p.provider) || [], model)
-      )
-        load();
-    });
+    }, `[data-preset-id="${id}"]`);
   }
   function move(id, index) {
     return edit(
@@ -221,7 +261,7 @@ export function mountModelPresets(root, state, update) {
     if (key === "effort" || key === "speed")
       edit((all) => {
         const p = all.find((p) => p.id === id);
-        if (p) p[key] = value;
+        if (p) Object.assign(p, effective(p), { [key]: value });
       }, `[data-option="${key}"]`);
   };
   bindModelDrag(
