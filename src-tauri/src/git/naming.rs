@@ -161,6 +161,7 @@ pub(crate) fn finish_names(
                     git(&dir, &["switch", "-c", branch])?;
                 }
             }
+            super::storage::branch_link(&dir, branch, key)?;
             tx.execute("UPDATE roots SET branch=? WHERE id=?", params![branch, key])
                 .map_err(err)?;
         }

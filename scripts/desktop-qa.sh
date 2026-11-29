@@ -4,6 +4,10 @@ cd "$(dirname "$0")/.."
 mkdir -p .context
 qa_dir="$(mktemp -d "$PWD/.context/desktop-qa.XXXXXX")"
 printf '%s\n' "$qa_dir" > .context/last-qa-path
+cat > "$qa_dir/models_cache.json" <<'JSON'
+{"models":[{"slug":"fixture-standard","display_name":"Fixture Standard","visibility":"list","supported_reasoning_levels":[{"effort":"medium"},{"effort":"max"},{"effort":"ultra"}],"service_tiers":[{"id":"priority"}]},{"slug":"fixture-compact","display_name":"Fixture Compact","visibility":"list","supported_reasoning_levels":[{"effort":"low"}],"service_tiers":[]},{"slug":"fixture-hidden","visibility":"hide"}]}
+JSON
+mkdir -p "$qa_dir/workspace home"
 git init -q -b main "$qa_dir/fixture"
 git -C "$qa_dir/fixture" config user.name Fixture
 git -C "$qa_dir/fixture" config user.email fixture@localhost
@@ -39,6 +43,8 @@ git -C "$qa_dir/origin.git" update-ref refs/heads/feature/sidebar-navigation "$r
 git -C "$qa_dir/origin.git" branch release/stable
 git -C "$qa_dir/fixture" fetch -q "$qa_dir/origin.git" 'refs/heads/*:refs/remotes/origin/*'
 git -C "$qa_dir/fixture" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+oid="$(git -C "$qa_dir/fixture" rev-parse HEAD)"
+for ((i=1;i<=85;i++)); do printf 'create refs/heads/topic/qa-%03d %s\n' "$i" "$oid"; done | git -C "$qa_dir/fixture" update-ref --stdin
 project="$qa_dir/picker-home/Projects/remote folder's project"
 mkdir -p "$project/src"
 cat > "$project/src/workspace.ts" <<'SOURCE'
@@ -94,15 +100,24 @@ launch(){
     # WKWebView needs a foreground window for animation frames and keyboard focus.
     open -n -W --env NAC_DATA_DIR="$qa_dir" --stdout "$qa_dir/stdout.log" --stderr "$qa_dir/stderr.log" "$qa_app" &
     qa_pid=$!
-    for ((i=0;i<900;i++)); do
+    local step="" last="" idle=0
+    for ((i=0;i<2400;i++)); do
         [[ -e "$qa_dir/result.json" ]] && break
+        if [[ -f "$qa_dir/current-step" ]]; then step="$(<"$qa_dir/current-step")"; fi
+        if [[ "$step" != "$last" ]]; then idle=0; last="$step"; else idle=$((idle+1)); fi
+        if [[ $idle == 60 ]]; then open "$qa_app"; fi
+        [[ $idle -lt 900 ]] || break
         sleep .1
     done
+    if [[ ! -f "$qa_dir/result.json" ]]; then
+        echo "Desktop QA timed out. Last step: $(cat "$qa_dir/current-step" 2>/dev/null || echo startup)" >&2
+        return 1
+    fi
     cat "$qa_dir/result.json"
     python3 -c 'import json,sys;sys.exit(not json.load(open(sys.argv[1]))["ok"])' "$qa_dir/result.json"
 }
 launch
-for shot in local-workspace remote-project settings-general first-run composer agent-activity workspace-tools-chat workspace-tools-preview project-hosts project-folders workspace-create branch-picker workspace-close settings-appearance settings-shortcuts settings-agents settings-usage empty-chat; do
+for shot in local-workspace remote-project settings-general first-run composer agent-activity workspace-tools-chat workspace-tools-preview project-hosts project-folders workspace-create branch-picker repo-picker sidebar-project-menu sidebar-workspace-menu sidebar-workspace-heading model-picker ultra-composer workspace-close settings-appearance settings-shortcuts settings-agents settings-usage empty-chat; do
     for ((i=0;i<60;i++)); do [[ -s "$qa_dir/$shot.png" ]] && break; sleep .1; done
     test -s "$qa_dir/$shot.png"
     cp "$qa_dir/$shot.png" ".context/$shot.png"

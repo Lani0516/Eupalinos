@@ -2,6 +2,7 @@ import { t } from "./locale.js";
 import { invoke } from "@tauri-apps/api/core";
 import {
   createElement,
+  Zap,
   Palette,
   Keyboard,
   UserCircle,
@@ -27,7 +28,6 @@ import {
   ArrowRight,
   ArrowUp,
   BookOpen,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -45,6 +45,7 @@ import {
   Ellipsis,
   ExternalLink,
   Eye,
+  EyeOff,
   File,
   FileCode2,
   FileDiff,
@@ -85,12 +86,14 @@ import {
   SquareTerminal,
   Sun,
   Terminal,
+  Trash2,
   Undo2,
   Unplug,
   Wrench,
   X,
 } from "lucide";
 const icons = {
+  Zap,
   Palette,
   Keyboard,
   UserCircle,
@@ -116,7 +119,6 @@ const icons = {
   ArrowRight,
   ArrowUp,
   BookOpen,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -134,6 +136,7 @@ const icons = {
   Ellipsis,
   ExternalLink,
   Eye,
+  EyeOff,
   File,
   FileCode2,
   FileDiff,
@@ -174,6 +177,7 @@ const icons = {
   SquareTerminal,
   Sun,
   Terminal,
+  Trash2,
   Undo2,
   Unplug,
   Wrench,
@@ -184,6 +188,9 @@ export function icon(name, size = 16) {
   const k = name + size;
   if (!glyphs.has(k)) {
     const s = createElement(icons[name] || Circle);
+    s.classList.add(
+      "lucide-" + name.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase(),
+    );
     s.setAttribute("width", size);
     s.setAttribute("height", size);
     s.setAttribute("aria-hidden", "true");
@@ -208,6 +215,10 @@ export const providers = {
   opencode: "OpenCode",
   cursor: "Cursor Agent",
 };
+export function agentLogo(provider) {
+  if (!Object.hasOwn(providers, provider)) return icon("SquareTerminal");
+  return `<img class="agent-logo brand-${provider}" src="./brands/${provider}.svg" width="16" height="16" alt="">`;
+}
 export function logo(small = false) {
   const size = small ? 16 : 36;
   return `<svg class="eupalinos-mark" width="${size}" height="${size}" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><use href="./eupalinos.svg#notehead"></use></svg>`;

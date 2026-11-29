@@ -4,7 +4,7 @@ import { mkdir, copyFile, readdir, unlink } from "node:fs/promises";
 await mkdir("dist", { recursive: true });
 for (const name of await readdir("dist")) {
   if (
-    /^(chunk|markdown|terminal|settings|project-picker|workspace-form|workspace-close)-[A-Z0-9]+\.js$/.test(
+    /^(chunk|markdown|terminal|settings|project-picker|workspace-form|workspace-close|model-picker|quick-search|workspace-menu|transcript)-[A-Z0-9]+\.js$/.test(
       name,
     )
   )
@@ -15,6 +15,9 @@ await Promise.all(
     copyFile(`ui/${name}`, `dist/${name}`),
   ),
 );
+await mkdir("dist/brands", { recursive: true });
+for (const file of await readdir("ui/brands"))
+  await copyFile("ui/brands/" + file, "dist/brands/" + file);
 await copyFile("src-tauri/icons/eupalinos.svg", "dist/eupalinos.svg");
 await copyFile("node_modules/@xterm/xterm/css/xterm.css", "dist/terminal.css");
 await build({

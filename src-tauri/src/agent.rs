@@ -121,21 +121,35 @@ fn default_executable(provider: &str) -> Result<PathBuf> {
         "{provider} CLI was not found. Choose its executable in Settings."
     ))
 }
+#[derive(Clone, Copy, Default)]
+struct ModelOptions<'a> {
+    model: &'a str,
+    effort: &'a str,
+    fast: bool,
+}
 fn cli_args(
     provider: &str,
     resume: Option<&str>,
-    model: &str,
+    options: ModelOptions,
     plan: bool,
-    effort: &str,
     prompt: &str,
 ) -> Vec<String> {
+    let ModelOptions {
+        model,
+        effort,
+        fast,
+    } = options;
     let mut a = Vec::<String>::new();
     let mut push = |s: &str| a.push(s.into());
     match provider {
         "codex" => {
             push("--sandbox");
             push(if plan { "read-only" } else { "workspace-write" });
-            if ["low", "medium", "high", "xhigh"].contains(&effort) {
+            if fast {
+                push("-c");
+                push(r#"service_tier="priority""#);
+            }
+            if crate::models::valid_effort(effort) {
                 push("-c");
                 push(&format!("model_reasoning_effort=\"{effort}\""))
             }
@@ -362,7 +376,11 @@ pub fn start(
     }
     let started_ms = activity::now_ms();
     let launch = (|| {
-        let model = v["model"].as_str().unwrap_or("");
+        let options = ModelOptions {
+            model: v["model"].as_str().unwrap_or(""),
+            effort: v["effort"].as_str().unwrap_or(""),
+            fast: v["fast"].as_bool().unwrap_or(false),
+        };
         if let Some(request) = crate::git::naming_request(&db, &root, &key, &prompt)? {
             notify(&app, &key);
             if let Some(saved) = &request.saved_session {
@@ -374,7 +392,7 @@ pub fn start(
                     &jobs,
                     &key,
                     &provider,
-                    model,
+                    options,
                     &request.instruction,
                     &db,
                 )?;
@@ -389,9 +407,8 @@ pub fn start(
             setup?;
         }
         crate::git::checkpoint(&db, &root, &key, &dir)?;
-        let effort = v["effort"].as_str().unwrap_or("");
         let plan = v["plan"].as_bool().unwrap_or(false);
-        let mut args = cli_args(&provider, resume.as_deref(), model, plan, effort, &prompt);
+        let mut args = cli_args(&provider, resume.as_deref(), options, plan, &prompt);
         if provider == "codex" {
             let images = v["images"].as_array();
             if images.is_some_and(|imgs| imgs.len() > 8) {
@@ -543,7 +560,13 @@ mod tests {
     use super::*;
     #[test]
     fn resume_exact_session() {
-        let args = cli_args("codex", Some("abc"), "", false, "", "ignored");
+        let args = cli_args(
+            "codex",
+            Some("abc"),
+            ModelOptions::default(),
+            false,
+            "ignored",
+        );
         assert_eq!(
             args,
             [

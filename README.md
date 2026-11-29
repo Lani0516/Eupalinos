@@ -16,12 +16,14 @@
 open "release/Eupalinos.app"
 ```
 
-- **本機專案**　在本機工作區按 **⌘N**，直接輸入任務，再按 **Create** 或平常送出訊息的快捷鍵。Eupalinos 先開啟聊天與獨立 worktree。留白的工作區名稱和分支名稱由選定的 agent 用第一則訊息決定。Eupalinos 驗證並切到分支後，同一個 CLI session 接續執行任務。Shift＋Enter 可換行。留白按 **Create** 會開啟空聊天，等第一則訊息再命名。頂端分支按鈕可以搜尋本機或遠端追蹤分支，也可以在 **Tags** 選標籤為起點。需要手動指定名稱時展開選單底部的 **Workspace options**。第一次加入專案可從側欄 **My workspaces → ＋ → Local → Open a folder…** 選擇至少有一次 commit 的 Git 儲存庫。點選 **My workspaces** 可收合或展開整份清單。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
+- **本機專案**　在本機工作區按 **⌘N**，直接輸入任務，再按 **Create** 或平常送出訊息的快捷鍵。Eupalinos 先開啟聊天與獨立 worktree。留白的工作區名稱和分支名稱由選定的 agent 用第一則訊息決定。Eupalinos 驗證並切到分支後，同一個 CLI session 接續執行任務。Shift＋Enter 可換行。留白按 **Create** 會開啟空聊天，等第一則訊息再命名。點左上角的專案名稱可依名稱或路徑搜尋專案，也能從 **Add project** 加入本機儲存庫。切換專案時會保留任務草稿與手動填寫的名稱。頂端分支按鈕可以搜尋本機或遠端追蹤分支，也可以在 **Tags** 選標籤為起點。需要手動指定名稱時展開選單底部的 **Workspace options**。**加入專案** 可以開啟本機 Git 儲存庫、瀏覽目前 gh 帳號可存取的 GitHub 專案、貼上 HTTPS／SSH 儲存庫網址，或使用 **快速開始** 建立含初始提交的本機專案。近期專案可直接選取。點選 **My workspaces** 可收合或展開整份清單。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
 - **工作區的 Git 設定**　每個儲存庫的 Git 設定優先。未指定的項目依序讀取 `AGENTS.md`、`CONTRIBUTING.md`、`.github/CONTRIBUTING.md`、`README.md`，可辨識 `Branch prefix: team/`、`Base branch: develop`，以及分支說明中的 `feature/<slug>`、`fix/<description>` 這類格式。Agent 會依任務從專案指定的格式中選擇。專案未指定時採用 **Settings → Git** 設定的個人前綴，留空時由 agent 選擇 `feat/`、`fix/`、`chore/` 等類型。起點預設採用 Git 的儲存庫預設分支。自動命名遇到同名分支會加上 `-2`、`-3` 等序號。
 - **CLI 聊天**：由 **＋** 建立 Codex、Claude Code、Cursor Agent 或 OpenCode 聊天。使用各 CLI 原有的帳號和模型設定。若 Finder 啟動後尋找不到 CLI，到 **Settings → Agents** 選取代理，用資料夾按鈕選擇執行檔，即可看到偵測結果。需要操作 CLI 自己的授權對話時，從底部 **＋ → Interactive agent CLI** 進入它的互動界面。
 - **SSH 專案**：從歡迎畫面選 **Connect via SSH**，或在 **＋** 視窗左上角選 **Remote (SSH)**。點選 SSH 設定檔中的主機別名，或輸入 `user@host`。若 OpenSSH 要求確認主機金鑰、輸入密碼或多因子驗證，直接在視窗內的終端完成。連線後從遠端家目錄逐層點選，也可輸入絕對路徑，或用 **New folder…** 在目前位置建立子資料夾。確認位置和專案名稱後按 **Add project**，檔案樹與終端即開在所選目錄。重新開啟專案時會重用有效連線或重新連線。
 - **SSH 設定**：預設讀取 OpenSSH 的設定，可使用既有 `Host`、`Port`、`IdentityFile` 和 `ProxyJump`。需要不同設定檔時，到 **Settings → Environment → OpenSSH configuration** 指定。遠端需可執行 POSIX shell 與基本 Unix 工具；Changes 面板另需 Git 和 repository 根目錄。遠端編輯和 AI CLI 可直接在遠端終端操作。
-- **工作區管理**：可釘選、命名、分組、封存、還原，或加入第二個 repository。多 repo 工作區的每個 checkout 有自己的分支、chat 與 review。新的本機 checkout 放在 `~/NAC/workspaces/<專案名稱>-<repo ID>/<workspace ID>/`。側欄的小點表示有變更、未發佈的分支或未推送的提交，以本機最後取得的遠端資訊判斷。滑過工作區或用鍵盤聚焦時，小點會換成封存圖示。確認 **Archive workspace** 會停止這個工作區執行中的 agent 和終端，刪除本機 worktree 並捨棄未提交內容（包含新檔案和被忽略的本機檔案）。Git 分支、聊天與附件會保留，可從 Archive 還原。
+- **工作區管理**：可釘選、命名、分組、封存、還原，或加入第二個 repository。多 repo 工作區的每個 checkout 有自己的分支、chat 與 review。按 **⌘K** 可用專案名稱、分支、工作區或聊天名稱直接跳到對應的 checkout 和對話。新工作區預設放在 `~/Eupalinos/projects/<專案>-<短 ID>/<分支>-<短 ID>/`。首次設定或 **Settings → Environment → Workspace folder** 可選擇存放根目錄。側欄的小點表示有變更、未發佈的分支或未推送的提交，以本機最後取得的遠端資訊判斷。滑過工作區或用鍵盤聚焦時，小點會換成封存圖示。確認 **Archive workspace** 會停止這個工作區執行中的 agent 和終端，刪除本機 worktree 並捨棄未提交內容（包含新檔案和被忽略的本機檔案）。Git 分支、聊天與附件會保留，可從 Archive 還原。
+
+點「我的工作區」標題或右側箭頭可收合清單，旁邊的「⋯」可加入專案或開啟封存清單。游標移到個別專案列，或用 Tab 聚焦，就能看到展開箭頭及「⋯」。右鍵可開啟專案或工作區選單，也可用 Shift＋F10。隱藏的專案可從側欄底部的「顯示隱藏專案」找回。沒有工作區記錄的專案可移除登錄，儲存庫會留在磁碟上。
 
 ## 讓 agent 跑測試與截圖
 
@@ -43,6 +45,8 @@ GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的�
 
 在 **General** 可指定 Enter 或 ⌘Enter 傳送、後續訊息排隊或中斷再繼續、完成音效與背景通知、手動排序，以及長文字貼上行為。輸入區支援貼上、拖放圖片和選取文字檔；超過 5,000 字元可自動轉為附件。超過三個附件時可展開完整清單，逐一檢查或移除。圖片和文字存在該 worktree 的 `.context/attachments/`，新附件目錄含 Git 忽略規則。Codex 另以 `--image` 接收圖片，其他 CLI 會取得工作區檔案參照。
 
+從新增工作區、新聊天或聊天輸入框旁的模型按鈕可搜尋模型。Codex 的選項來自此機器的模型快取，支援的模型可調推理強度及 Fast 優先服務。可直接輸入其他 CLI 的模型 ID，之後也能從已有聊天的模型中選取。Ultra 會顯示彩虹外框，Fast 會顯示閃電。用量圓環可切換上下文與用量列，＋可加附件。執行中，方形按鈕可停止回合；輸入後出現的上箭頭會將訊息排在目前回合之後。這裡的模型選擇會儲存在該聊天，**Settings → Default models** 則控制尚未指定模型的聊天。
+
 **Usage** 和輸入框上方只顯示 CLI 實際回報的資訊。用量頁可依代理查看輸入與輸出 token，破折號代表缺少回報值。新聊天的輸入框會先留給草稿，有數據後才出現用量列。**Agents** 可覆寫執行檔位置，**Default models** 可為每個 CLI 單獨指定模型。
 
 ## 資料與操作
@@ -57,7 +61,7 @@ GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的�
 | 終端 | 有真正的 PTY，支援互動輸入、ANSI、調整大小、多分頁與放大。每個 PTY 暫存最近 256 KiB，前端終端保留 1,500 行 scrollback。 |
 | 外觀與快捷鍵 | 可調整配色、語言、縮放、動態效果、用量列與輸入框焦點外框，也可拖曳三欄寬度與終端高度。⌘K 搜尋、⌘N 建工作區、⌘T 開 chat、⌘R 執行／停止 action、⌘/ 開啟快捷鍵清單，可按功能名稱或按鍵搜尋。 |
 
-Eupalinos 的本機 workspace 建立在 `~/NAC/workspaces/<專案名稱>-<repo ID>/<workspace ID>/`。專案清單、聊天與設定存在 `~/Library/Application Support/dev.nac.desktop/workspace.sqlite3`。升級時，若新位置尚無資料庫，Eupalinos 會從舊版的 App 支援目錄複製資料庫；既有 checkout 沿用原路徑，可保留未提交的修改。請保留仍有 checkout 的舊目錄。升級前請先送出或另存草稿與排隊中的訊息，這些內容由舊版 WebView 在本機另外儲存。設定 `NAC_DATA_DIR` 可指定獨立的資料目錄，其 workspace 會建立在該目錄的 `workspaces/` 下。
+本機來源會複製到 Eupalinos 管理的 Git 儲存庫，新分支、worktree 和 checkpoint 都建立在副本。自動命名的聊天先取得固定 checkout 路徑，分支命名完成後，同一專案下會出現以分支命名、可直接在 Finder 開啟的連結。專案清單、聊天與設定存在 `~/Library/Application Support/dev.nac.desktop/workspace.sqlite3`。升級時，若新位置尚無資料庫，Eupalinos 會從舊版的 App 支援目錄複製資料庫；既有 checkout 沿用原路徑，可保留未提交的修改。請保留仍有 checkout 的舊目錄。升級前請先送出或另存草稿與排隊中的訊息，這些內容由舊版 WebView 在本機另外儲存。設定 `NAC_DATA_DIR` 可指定獨立的資料目錄，新工作區預設建立在該目錄的 `projects/` 下。
 
 SSH 檔案在使用者展開或點選時讀取，OpenSSH 控制 socket 存於僅限目前使用者的暫存目錄。
 

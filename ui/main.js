@@ -7,7 +7,6 @@ import {
   logo,
   button,
   row,
-  choices,
   field,
   modal,
   call,
@@ -15,6 +14,13 @@ import {
   timeAgo,
   providers,
 } from "./common.js";
+import {
+  bindModelField,
+  modelCaption,
+  modelField,
+  runOptions,
+} from "./model-choice.js";
+import { actionMenu } from "./picker.js";
 import { L, t, language } from "./locale.js";
 import {
   checkUpdates,
@@ -22,18 +28,17 @@ import {
   setUpdateMode,
   startUpdates,
 } from "./updates.js";
-import { renderThread, runningClock, syncClock } from "./transcript.js";
 import { animatePaneIn, setMotion } from "./motion.js";
 import { identity, refreshIdentity, observeIdentity } from "./identity.js";
 import {
   drawSidebar,
   toggleGroup,
+  toggleHiddenRepositories,
   showProject,
   syncHint,
 } from "./navigation.js";
 import {
   drawComposer,
-  modelFor,
   parts,
   clearParts,
   removePart,
@@ -267,7 +272,7 @@ function homePage() {
       )
         .filter(Boolean)
         .join(" · ");
-      return `<button class="home-row" data-action="space" data-id="${esc(w.id)}">${icon(remote ? "SquareTerminal" : "GitBranch")}<span class="home-item"><strong>${esc(w.name)}</strong><small title="${esc(detail)}">${esc(detail)}</small></span><span class="spacer"></span><small>${timeAgo(w.created)}</small>${icon("ChevronRight", 14)}</button>`;
+      return `<button type="button" class="home-row" id="home-workspace-${esc(w.id)}" data-context="workspace" data-action="space" data-id="${esc(w.id)}" aria-haspopup="menu">${icon(remote ? "SquareTerminal" : "GitBranch")}<span class="home-item"><strong>${esc(w.name)}</strong><small title="${esc(detail)}">${esc(detail)}</small></span><span class="spacer"></span><small>${timeAgo(w.created)}</small>${icon("ChevronRight", 14)}</button>`;
     })
     .join("");
   $("#view").innerHTML =
@@ -284,7 +289,7 @@ function tabs() {
     scroll = previous?.scrollLeft || 0,
     previousChat = previous?.querySelector(".on")?.dataset.id,
     layout = $("#layout").classList;
-  toolbar.innerHTML = `${layout.contains("hide-left") ? button("left", "PanelLeft", "Show sidebar", 'aria-controls="sidebar" aria-expanded="false"') : ""}<button class="tab-context" data-action="${S.space ? "workspace-menu" : "home"}">${S.space ? logo(true) : icon("House", 14)}<span>${esc(S.space?.name || t(S.archive ? "Archive" : "Home"))}</span></button>${S.chat ? `<div class="tab-strip">${chats.map((c) => `<button class="tab ${c.id === S.chat?.id && S.screen === "chat" ? "on" : ""}" data-action="switch-chat" data-id="${c.id}" title="${esc(c.name)}">${esc(c.name === "New chat" ? t("New chat") : c.name)}</button>`).join("")}</div>${button("newchat", "Plus", "New chat")}` : ""}<span class="spacer" data-tauri-drag-region></span>${S.root ? (S.root.kind === "ssh" ? "" : button("checkpoints", "History", "Workspace history")) + button("workspace-menu", "Ellipsis", "Workspace options") : ""}${button("right", "PanelRight", "Toggle inspector", `aria-controls="inspector" aria-expanded="${!layout.contains("hide-right")}"`)}`;
+  toolbar.innerHTML = `${layout.contains("hide-left") ? button("left", "PanelLeft", "Show sidebar", 'aria-controls="sidebar" aria-expanded="false"') : ""}<button class="tab-context" data-action="${S.space ? "workspace-menu" : "home"}" ${S.space ? 'aria-haspopup="menu" aria-expanded="false"' : ""}>${S.space ? logo(true) : icon("House", 14)}<span>${esc(S.space?.name || t(S.archive ? "Archive" : "Home"))}</span></button>${S.chat ? `<div class="tab-strip">${chats.map((c) => `<button class="tab ${c.id === S.chat?.id && S.screen === "chat" ? "on" : ""}" data-action="switch-chat" data-id="${c.id}" title="${esc(c.name)}">${esc(c.name === "New chat" ? t("New chat") : c.name)}</button>`).join("")}</div>${button("newchat", "Plus", "New chat")}` : ""}<span class="spacer" data-tauri-drag-region></span>${S.root ? (S.root.kind === "ssh" ? "" : button("checkpoints", "History", "Workspace history")) + button("workspace-menu", "Ellipsis", "Workspace options", 'aria-haspopup="menu" aria-expanded="false"') : ""}${button("right", "PanelRight", "Toggle inspector", `aria-controls="inspector" aria-expanded="${!layout.contains("hide-right")}"`)}`;
   const strip = toolbar.querySelector(".tab-strip");
   if (!strip) return;
   strip.scrollLeft = scroll;
@@ -329,9 +334,19 @@ async function chatView(token) {
 }
 async function displayChat(token, scroll = true) {
   const view = $("#view");
+  const chat = S.chat.id;
   if (!S.history.length) {
-    const naming = S.namingPrompts.get(S.chat.id);
+    const naming = S.namingPrompts.get(chat);
     if (naming) {
+      const { runningClock, syncClock } = await import("./transcript.js");
+      if (
+        token !== renderToken ||
+        S.screen !== "chat" ||
+        S.chat?.id !== chat ||
+        S.history.length ||
+        S.namingPrompts.get(chat) !== naming
+      )
+        return;
       view.innerHTML = `<article class="thread"><div class="message user">${esc(naming.prompt)}</div><div class="message system naming-status" role="status">${L("Naming workspace…", "正在為工作區命名⋯")}</div>${runningClock(naming.start)}</article>`;
       syncClock();
       return;
@@ -339,8 +354,12 @@ async function displayChat(token, scroll = true) {
     view.innerHTML = `<div class="chat-empty">${logo()}<h1>${esc(S.space.name)}</h1><p class="chat-scope">${icon("GitBranch", 13)}${esc(S.root.branch)}<span>·</span>${esc(nameOf(S.chat.provider))}</p>${S.space.archived ? "" : `<div class="chat-starters"><button type="button" data-action="draft-intro">${icon("BookOpen", 15)}${L("Explain this project", "認識這個專案")}</button><button type="button" data-action="attach">${icon("File", 15)}${t("Reference a file")}</button></div>`}</div>`;
     return;
   }
-  const { markdown } = await import("./markdown.js");
-  if (token !== renderToken || S.screen !== "chat") return;
+  const [{ markdown }, { renderThread }] = await Promise.all([
+    import("./markdown.js"),
+    import("./transcript.js"),
+  ]);
+  if (token !== renderToken || S.screen !== "chat" || S.chat?.id !== chat)
+    return;
   renderThread(view, S.history, {
     active: S.active.includes(S.chat.id),
     expand: S.settings.tools_open === "on",
@@ -429,7 +448,7 @@ async function dock() {
   const terms = S.terms.filter((x) => x.root === root),
     current = terms.find((x) => x.id === S.whichTerm[root]);
   $("#dockhead").innerHTML =
-    `${S.root?.kind === "ssh" ? "" : `<button class="pane-tab ${!current ? "on" : ""}" data-action="dock-run">${t("Run")}</button>`}${terms.map((x) => `<button class="pane-tab ${x.id === current?.id ? "on" : ""}" data-action="term-tab" data-id="${x.id}">${esc(x.name)}</button>`).join("")}${root ? button("term-menu", "Plus", "New terminal") : ""}<span class="spacer"></span>${current ? button("wide", "Maximize2", "Expand terminal") + button("term-close", "X", "Close terminal") : ""}`;
+    `${S.root?.kind === "ssh" ? "" : `<button class="pane-tab ${!current ? "on" : ""}" data-action="dock-run">${t("Run")}</button>`}${terms.map((x) => `<button class="pane-tab ${x.id === current?.id ? "on" : ""}" data-action="term-tab" data-id="${x.id}">${esc(x.name)}</button>`).join("")}${root ? button("term-menu", "Plus", "New terminal", S.root?.kind === "ssh" ? "" : 'aria-haspopup="menu" aria-expanded="false"') : ""}<span class="spacer"></span>${current ? button("wide", "Maximize2", "Expand terminal") + button("term-close", "X", "Close terminal") : ""}`;
   const body = $("#dockbody");
   if (!current) termModule?.detach();
   if (!current && S.root?.kind === "ssh") {
@@ -497,24 +516,25 @@ async function connectRemote() {
     await remoteInspector(S);
   }
 }
-function editRemote() {
-  const target = S.root;
+function editRemote(target, space) {
+  if (target?.kind !== "ssh" || !space) return;
   modal(
     "Edit SSH connection",
     field("SSH destination", "host", target.host, "required autofocus") +
       field("Remote project folder", "path", target.path, "required") +
-      field("Workspace name", "name", S.space.name, "required") +
+      field("Workspace name", "name", space.name, "required") +
       `<p class="hint">${L("Saving closes this project’s open SSH terminals and reconnects.", "儲存後會關閉這個專案的 SSH 終端，再重新連線。")}</p>`,
     async (f) => {
       const res = await call("remote_edit", { ...f, root: target.id });
-      termModule?.detach();
+      if (S.root?.id === target.id) termModule?.detach();
       for (const t of (await call("term_list")).filter(
         (t) => t.root === target.id,
       ))
         await call("term_close", { id: t.id });
       await load();
       $("#dialog").close();
-      await navigate(res.space, res.root);
+      if (S.root?.id === target.id) await navigate(res.space, res.root);
+      else await render();
     },
     "Connect",
   );
@@ -559,27 +579,59 @@ async function addProject(location = "local") {
     },
   });
 }
-async function workspaceForm(repoId, attach = false) {
+async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
+  const attach = !!attachTo;
   if (!S.repos.length && !attach) return addProject();
-  const space = S.space?.id;
+  const space = attachTo?.space;
+  const attachBranch = attach
+    ? (attachTo.branch || attachTo.base).split("/").pop()
+    : undefined;
   const repos = S.repos.filter(
     (r) =>
       !attach ||
       !S.roots.some((root) => root.repo === r.id && root.space === space),
   );
-  if (!repos.length)
-    throw Error(t("Add another repository from Settings first."));
+  async function addRepository() {
+    const { openProjectPicker } = await import("./project-picker.js");
+    const id = await new Promise((resolve) =>
+      openProjectPicker({
+        localOnly: true,
+        repos,
+        repoPrefs: S.repoPrefs,
+        terminalModule,
+        local: (id) => resolve(id),
+        onClose: () => resolve(null),
+      }),
+    );
+    if (!id) return;
+    await load();
+    sidebar();
+    refreshIdentity(true).catch(toast);
+    if (attach && S.roots.some((r) => r.space === space && r.repo === id))
+      throw Error(
+        L(
+          "This project is already in the workspace.",
+          "工作區已經包含此專案。",
+        ),
+      );
+    return S.repos.find((r) => r.id === id);
+  }
+  if (!repos.length) {
+    const repo = await addRepository();
+    if (!repo) return;
+    repos.push(repo);
+  }
   const { openWorkspaceForm } = await import("./workspace-form.js");
   openWorkspaceForm({
     repos,
     repoId: repos.some((r) => r.id === repoId) ? repoId : repos[0].id,
-    attachBranch: attach
-      ? (S.root.branch || S.root.base).split("/").pop()
-      : undefined,
+    attachBranch,
+    startFrom,
     defaultAgent: S.settings.provider || "codex",
-    agentModels: Object.fromEntries(
-      Object.keys(providers).map((id) => [id, modelFor(S, id)]),
-    ),
+    settings: S.settings,
+    chats: S.chats,
+    repoPrefs: S.repoPrefs,
+    addRepository,
     commandEnter: S.settings.send_key === "command",
     prefixFor: (id, projectPrefix) =>
       repoPref(
@@ -591,7 +643,7 @@ async function workspaceForm(repoId, attach = false) {
       repoPref(id, "base", projectBase || S.settings.default_base),
     create: (values) =>
       call("root_add", { ...values, ...(attach ? { space } : {}) }),
-    async enter(result, repo, draft, provider) {
+    async enter(result, repo, draft, provider, options) {
       const prompt = draft?.trim(),
         key = "draft." + result.chat;
       if (prompt) setLocal(key, draft);
@@ -611,8 +663,7 @@ async function workspaceForm(repoId, attach = false) {
             {
               chat: result.chat,
               prompt,
-              model: modelFor(S, provider),
-              effort: S.settings.effort || "",
+              ...runOptions(S.settings, provider, options),
               plan: S.plan,
             },
             result.naming,
@@ -645,18 +696,31 @@ async function workspaceForm(repoId, attach = false) {
   });
 }
 function newChatForm() {
-  if (!S.root) throw Error("Open a workspace first");
-  modal(
+  const root = S.root,
+    space = S.space;
+  if (root?.kind !== "local" || space.archived)
+    throw Error(t("Open a workspace first"));
+  const provider = S.chat?.provider || S.settings.provider || "codex";
+  const d = modal(
     "New chat",
-    `<label>${t("Agent")}<select name="provider">${choices(providers, S.chat?.provider || S.settings.provider || "codex")}</select></label>`,
+    modelField(S.settings, provider),
     async (f) => {
-      const id = await call("new_chat", { root: S.root.id, ...f });
+      const id = await call("new_chat", {
+        root: root.id,
+        provider: f.provider,
+        options: selection(),
+      });
+      d.close();
       await load();
-      await navigate(S.space.id, S.root.id, id);
+      await navigate(space.id, root.id, id);
       $("#prompt")?.focus();
     },
     "Start chat",
   );
+  const selection = bindModelField(d.querySelector("form"), {
+    settings: S.settings,
+    chats: S.chats,
+  });
 }
 let zoomWrite = Promise.resolve(),
   zoomIntent = null;
@@ -707,15 +771,15 @@ function repoPref(id, key, otherwise) {
     S.repoPrefs?.find((p) => p.repo === id && p.key === key)?.value || otherwise
   );
 }
-async function renameSpace(fieldName, caption) {
-  const space = S.space;
+function renameSpace(space, fieldName, caption) {
+  if (!space) return;
   modal(
     caption,
     field(
       caption,
       "value",
       space[fieldName],
-      fieldName === "name" ? "required" : "",
+      fieldName === "name" ? "required autofocus" : "autofocus",
     ),
     async (f) => {
       await call("space_edit", {
@@ -728,98 +792,12 @@ async function renameSpace(fieldName, caption) {
     },
   );
 }
-function workspaceMenu() {
-  if (!S.space) return;
-  if (S.root?.kind === "ssh") {
-    modal(
-      "SSH project",
-      row("remote-reconnect", "Unplug", "Reconnect") +
-        row("remote-edit", "Settings2", "Edit connection…") +
-        row("rename-space", "Pencil", "Rename workspace…") +
-        row(
-          "pin",
-          "Pin",
-          S.space.pinned ? "Unpin workspace" : "Pin workspace",
-        ) +
-        row("section", "Layers2", "Move to section…") +
-        row(
-          "archive-toggle",
-          "Archive",
-          S.space.archived ? "Restore workspace" : "Archive workspace",
-        ),
-    );
-    return;
-  }
-  const roots = S.roots.filter((r) => r.space === S.space.id);
-  modal(
-    "Workspace",
-    `${roots.map((r) => row("switch-root", "FolderGit2", S.repos.find((p) => p.id === r.repo)?.name || r.branch, r.id === S.root.id ? icon("Check", 13) : "", `data-id="${r.id}"`)).join("")}
-    ${row("attach-repo", "Plus", "Add another repository…")}${row("rename-space", "Pencil", "Rename workspace…")}${row("rename-chat", "MessageSquare", "Rename chat…")}
-    ${row("pin", "Pin", S.space.pinned ? "Unpin workspace" : "Pin workspace")}${row("section", "Layers2", "Move to section…")}
-    ${row("reveal", "FolderOpen", "Reveal worktree in Finder")}${row("archive-toggle", "Archive", S.space.archived ? "Restore workspace" : "Archive workspace")}`,
-  );
-}
-function searchForm() {
-  const d = modal(
-    "Search",
-    `<input id="query" type="search" placeholder="${L("Find a workspace or command…", "搜尋工作區或指令⋯")}" aria-label="${t("Search")}" autofocus><div id="results"></div>`,
-  );
-  const input = d.querySelector("#query"),
-    results = d.querySelector("#results");
-  const fill = () => {
-    const q = input.value.trim().toLocaleLowerCase();
-    const items = S.spaces
-      .filter((w) => w.name.toLocaleLowerCase().includes(q))
-      .map((w) =>
-        row(
-          "space",
-          w.archived ? "Archive" : "GitBranch",
-          w.name,
-          "",
-          `data-id="${w.id}"`,
-        ),
-      );
-    for (const [act, glyph, title] of [
-      ["create", "Plus", "New workspace"],
-      ["add-project", "FolderOpen", "Add project"],
-      ["preferences", "Settings2", "Settings"],
-      ["archive", "Archive", "Archived workspaces"],
-    ])
-      if (
-        [title, t(title)].some((label) => label.toLocaleLowerCase().includes(q))
-      )
-        items.push(row(act, glyph, title));
-    results.innerHTML =
-      items.join("") || `<p class="hint">${t("No matches.")}</p>`;
-  };
-  input.oninput = fill;
-  const form = d.querySelector("form");
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    results.querySelector("button")?.click();
-  };
-  form.onkeydown = (e) => {
-    if (
-      e.isComposing ||
-      e.altKey ||
-      e.ctrlKey ||
-      e.metaKey ||
-      e.shiftKey ||
-      !["ArrowDown", "ArrowUp"].includes(e.key)
-    )
-      return;
-    const rows = [...results.querySelectorAll("button")],
-      index = rows.indexOf(e.target);
-    if (!rows.length || (e.target !== input && index < 0)) return;
-    e.preventDefault();
-    if (e.target === input) {
-      rows[e.key === "ArrowDown" ? 0 : rows.length - 1].focus();
-      return;
-    }
-    const next = index + (e.key === "ArrowDown" ? 1 : -1);
-    (rows[next] || input).focus();
-  };
-  fill();
+
+async function openContextMenu(target, focusTarget, point) {
+  if (!target) return;
+  const { contextMenu } = await import("./workspace-menu.js");
+  const row = document.getElementById(target.id);
+  if (row && !row.closest("[inert]")) contextMenu(S, row, focusTarget, point);
 }
 const starting = new Map();
 async function startTurn(
@@ -858,8 +836,7 @@ async function send(forceQueue = false) {
     chat,
     prompt,
     images: clips.filter((c) => c.mime.startsWith("image/")).map((c) => c.path),
-    model: modelFor(S),
-    effort: S.settings.effort || "",
+    ...runOptions(S.settings, S.chat.provider, S.chat),
     plan: S.plan,
   };
   const queued =
@@ -1014,31 +991,16 @@ async function showFile(kind, path, extras = {}) {
   S.screen = "file";
   await render();
 }
-function filesPrompt() {
-  const d = modal(
-    "Reference a file",
-    '<input id="pick-file" placeholder="Search workspace files…" autofocus><div id="pick-results"></div>',
-  );
-  let seq = 0;
-  const loadFiles = async () => {
-    const n = ++seq;
-    const result = await call("files", {
-      root: S.root.id,
-      query: $("#pick-file").value,
-    });
-    if (n === seq && d.open && $("#pick-results"))
-      $("#pick-results").innerHTML = result.items
-        .slice(0, 70)
-        .map((p) => row("pick-path", "File", p, "", `data-path="${esc(p)}"`))
-        .join("");
-  };
-  $("#pick-file").oninput = () => loadFiles().catch(toast);
-  loadFiles().catch(toast);
-}
 async function act(a, el) {
   const id = el?.dataset.id,
     path = el?.dataset.path,
     d = $("#dialog");
+  const targetSpace = el?.dataset.space
+    ? S.spaces.find((w) => w.id === el.dataset.space)
+    : S.space;
+  const targetRoot = el?.dataset.root
+    ? S.roots.find((r) => r.id === el.dataset.root)
+    : S.root;
   if (
     d.open &&
     [
@@ -1056,10 +1018,13 @@ async function act(a, el) {
     d.close();
   switch (a) {
     case "remote-edit":
-      return editRemote();
+      return editRemote(targetRoot, targetSpace);
     case "remote-reconnect":
       d.close();
-      return connectRemote();
+      if (targetRoot?.kind !== "ssh" || !targetSpace) return;
+      return targetRoot.id === S.root?.id
+        ? connectRemote()
+        : navigate(targetSpace.id, targetRoot.id);
     case "remote-expand":
       await expandTerminal();
       if (!S.whichTerm[S.root.id]) await connectRemote();
@@ -1099,21 +1064,63 @@ async function act(a, el) {
     case "archive":
       return home(true);
     case "search":
-      return searchForm();
+      return (await import("./quick-search.js")).searchForm(S);
     case "dismiss":
       return d.close();
     case "create":
       return el?.dataset.repo || S.root?.repo || (!S.root && S.repos.length)
         ? workspaceForm(el?.dataset.repo || S.root?.repo)
         : addProject();
+    case "create-from":
+      return workspaceForm(el.dataset.repo, { startFrom: true });
+    case "project-menu":
+    case "workspace-list-menu":
+      return openContextMenu(el.closest("[data-context]"), el);
+    case "project-settings":
+      return settings(el.dataset.repo);
+    case "project-visibility": {
+      const repo = el.dataset.repo;
+      const value =
+        repoPref(repo, "sidebar_hidden", "off") === "on" ? "off" : "on";
+      await call("repo_pref", { repo, key: "sidebar_hidden", value });
+      await load();
+      sidebar();
+      return;
+    }
+    case "toggle-hidden-projects":
+      toggleHiddenRepositories();
+      sidebar();
+      return;
+    case "project-remove": {
+      const repo = S.repos.find((r) => r.id === el.dataset.repo);
+      if (!repo) return;
+      return modal(
+        "Remove project?",
+        `<p>${esc(
+          L(
+            `Remove “${repo.name}” and its settings from Eupalinos? The repository stays at its current location.`,
+            `要從 Eupalinos 移除「${repo.name}」及其設定嗎？儲存庫會留在原本的資料夾。`,
+          ),
+        )}</p><p class="hint">${esc(repo.path)}</p>`,
+        async () => {
+          await call("repo_remove", { repo: repo.id });
+          await load();
+          await render();
+        },
+        "Remove project",
+      );
+    }
     case "add-project":
       return addProject(el?.dataset.location);
     case "attach-repo":
-      return workspaceForm(null, true);
+      if (targetSpace && !targetSpace.archived && targetRoot?.kind === "local")
+        return workspaceForm(null, { attachTo: targetRoot });
+      return;
     case "space":
-      return navigate(id);
+      return navigate(id, el?.dataset.root, el?.dataset.chat);
     case "switch-root":
-      return navigate(S.space.id, id);
+      if (targetSpace) return navigate(targetSpace.id, id);
+      return;
     case "switch-chat":
       return navigate(S.space.id, S.root.id, id);
     case "back":
@@ -1143,30 +1150,38 @@ async function act(a, el) {
       }
       return;
     }
-    case "workspace-menu":
-      return workspaceMenu();
+    case "workspace-menu": {
+      const { workspaceMenu } = await import("./workspace-menu.js");
+      if (el?.isConnected) workspaceMenu(S, el, S.space, S.root, {}, S.chat);
+      return;
+    }
     case "newchat":
       if (S.root?.kind === "ssh") return newTerminal("remote");
       return newChatForm();
     case "rename-space":
-      return renameSpace("name", "Workspace name");
+      return renameSpace(targetSpace, "name", "Workspace name");
     case "section":
-      return renameSpace("section", "Sidebar section");
-    case "rename-chat":
+      return renameSpace(targetSpace, "section", "Sidebar section");
+    case "rename-chat": {
+      const chat = id ? S.chats.find((c) => c.id === id) : S.chat;
+      if (!chat) return;
       return modal(
         "Rename chat",
-        field("Name", "name", S.chat.name, "required"),
+        field("Name", "name", chat.name, "required"),
         async (f) => {
-          await call("rename_chat", { chat: S.chat.id, ...f });
+          await call("rename_chat", { chat: chat.id, ...f });
           await load();
           tabs();
         },
       );
+    }
     case "workspace-close":
     case "archive-toggle": {
       d.close();
       const space =
-        a === "workspace-close" ? S.spaces.find((w) => w.id === id) : S.space;
+        a === "workspace-close"
+          ? S.spaces.find((w) => w.id === id)
+          : targetSpace;
       if (!space) return;
       if (
         space.archived ||
@@ -1179,11 +1194,12 @@ async function act(a, el) {
       );
     }
     case "pin": {
+      if (!targetSpace) return;
       const f = "pinned";
       await call("space_edit", {
-        space: S.space.id,
+        space: targetSpace.id,
         field: f,
-        value: !S.space[f],
+        value: !targetSpace[f],
       });
       d.close();
       await load();
@@ -1203,7 +1219,8 @@ async function act(a, el) {
       return;
     }
     case "machine":
-      return modal(
+      return actionMenu(
+        el,
         L("This Mac", "這台 Mac"),
         row("account-page", "UserCircle", t("Account")) +
           row("add-project", "FolderOpen", t("Add project")) +
@@ -1211,8 +1228,6 @@ async function act(a, el) {
       );
     case "repo-toggle":
       toggleGroup(id);
-      if (id === "my-workspaces") $('[data-id="my-workspaces"]').focus();
-      else sidebar();
       return;
     case "help":
       return settings("shortcuts");
@@ -1235,10 +1250,13 @@ async function act(a, el) {
       if (S.root?.kind === "ssh") S.remoteTree?.pages.clear();
       return refreshGit();
     case "reveal":
-      if (S.root)
+      if (targetRoot?.kind === "local")
         await call("reveal", {
-          root: S.root.id,
-          ...(!d.open && S.screen === "file" && S.file?.path
+          root: targetRoot.id,
+          ...(el?.dataset.scope !== "workspace" &&
+          !d.open &&
+          S.screen === "file" &&
+          S.file?.path
             ? { path: S.file.path }
             : {}),
         });
@@ -1303,6 +1321,14 @@ async function act(a, el) {
       $("#view").scrollTop = $("#view").scrollHeight - old;
       return;
     }
+    case "toggle-usage":
+      await savePref(
+        "usage_strip",
+        S.settings.usage_strip === "off" ? "on" : "off",
+      );
+      composer();
+      $('#composer [data-action="toggle-usage"]')?.focus();
+      return;
     case "send":
       return send(el?.dataset.queue === "1");
     case "stop":
@@ -1313,13 +1339,15 @@ async function act(a, el) {
       $('#composer [data-action="plan"]')?.focus();
       return;
     case "attach-menu":
-      return modal(
+      return actionMenu(
+        el,
         t("Add attachment"),
         row(
           "image-attach",
           "ImagePlus",
           L("Attach an image or text file…", "加入圖片或文字檔⋯"),
         ) + row("attach", "File", t("Reference a workspace file")),
+        { above: true },
       );
     case "image-attach": {
       d.close();
@@ -1407,37 +1435,51 @@ async function act(a, el) {
         ),
       );
     case "attach":
-      return filesPrompt();
+      return (await import("./quick-search.js")).filesPrompt(S.root.id);
     case "pick-path":
       return inputPrompt("@" + path);
     case "agent-options": {
-      const provider = S.chat.provider;
-      const effort =
-        provider === "codex"
-          ? `<label>${L("Reasoning effort", "推理強度")}<select name="effort">${choices({ "": t("CLI default"), low: L("Low", "低"), medium: L("Medium", "中"), high: L("High", "高"), xhigh: L("Extra high", "極高") }, S.settings.effort || "")}</select></label>`
-          : "";
-      return modal(
-        "Agent options",
-        `<p class="hint">${esc(L("These defaults apply to all " + nameOf(provider) + " chats on this Mac.", "這些預設值會套用到這台 Mac 上所有 " + nameOf(provider) + " 聊天。"))}</p>${field("Model override", "model", modelFor(S), `placeholder="${t("CLI default")}"`)}${effort}${row("agent-terminal", "SquareTerminal", "Open interactive agent CLI")}`,
-        async (f) => {
-          for (const [key, value] of Object.entries(f))
-            await call("setting", {
-              key: key === "model" ? "model_" + provider : key,
-              value,
-            });
-          await load();
-          composer();
+      const chat = S.chat;
+      if (!chat || !el) return;
+      const { openModelPicker } = await import("./model-picker.js");
+      const anchor = () =>
+        S.screen === "chat" &&
+        S.chat?.id === chat.id &&
+        $("#composer .model-control");
+      if (!anchor()) return;
+      return openModelPicker({
+        trigger: anchor(),
+        resolveAnchor: anchor,
+        returnToDraft: () => {
+          if (anchor()) $("#prompt")?.focus();
         },
-      );
+        provider: chat.provider,
+        selection: chat,
+        chats: S.chats,
+        settings: S.settings,
+        async change(_, options) {
+          await call("chat_model", { chat: chat.id, options });
+          const saved = S.chats.find((c) => c.id === chat.id);
+          if (saved) Object.assign(saved, options);
+          const button = anchor();
+          if (button) {
+            button.innerHTML = modelCaption(S.settings, chat.provider, options);
+            button.closest(".composer-box").dataset.ultra =
+              runOptions(S.settings, chat.provider, options).effort === "ultra";
+          }
+        },
+        terminal: () => act("agent-terminal").catch(toast),
+      });
     }
     case "term-menu":
       if (!S.root) return;
       if (S.root.kind === "ssh") return newTerminal("remote");
-      return modal(
-        "New terminal",
+      return actionMenu(
+        el,
+        t("New terminal"),
         row("shell", "Terminal", "Local shell") +
           row("ssh-form", "Unplug", "Connect with SSH…") +
-          row("agent-terminal", "Bot", "Interactive agent CLI") +
+          row("agent-terminal", "SquareTerminal", "Interactive agent CLI") +
           row("run", "Play", "Run repository action") +
           row("setup", "Settings2", "Run setup command"),
       );
@@ -1563,8 +1605,9 @@ async function act(a, el) {
       );
     }
     case "gitmenu":
-      return modal(
-        "Git actions",
+      return actionMenu(
+        el,
+        t("Git actions"),
         row("github-items", "Github", t("Issues & PRs")) +
           row("commits", "GitCommitHorizontal", "Commit history") +
           row("commit", "Check", "Commit staged changes…") +
@@ -1573,7 +1616,13 @@ async function act(a, el) {
             ? row("stage", "Plus", "Stage this file") +
               row("unstage", "Undo2", "Unstage this file")
             : "") +
-          row("reveal", "Folder", "Reveal worktree in Finder"),
+          row(
+            "reveal",
+            "Folder",
+            "Reveal worktree in Finder",
+            "",
+            'data-scope="workspace"',
+          ),
       );
     case "stage":
     case "unstage":
@@ -1636,6 +1685,17 @@ document.addEventListener("click", (e) => {
   if (!el || el.disabled) return;
   e.preventDefault();
   act(el.dataset.action, el).catch(toast);
+});
+document.addEventListener("contextmenu", (e) => {
+  const target = e.target.closest("[data-context]");
+  if (!target || target.closest("[inert]")) return;
+  e.preventDefault();
+  const focus = target.contains(document.activeElement)
+    ? document.activeElement
+    : target.querySelector("button") || target;
+  const point =
+    e.button === 2 || e.ctrlKey ? { x: e.clientX, y: e.clientY } : undefined;
+  openContextMenu(target, focus, point).catch(toast);
 });
 document.addEventListener("change", (e) => {
   if (e.target.id === "diff-scope") {
@@ -1759,7 +1819,11 @@ async function boot() {
     }),
     listen("menu-action", ({ payload }) => {
       if (payload === "check-updates") return void checkUpdates();
-      if ($("#project-picker").open && !payload.startsWith("zoom-")) return;
+      if (
+        ($("#project-picker").open || $("#dialog").open) &&
+        !payload.startsWith("zoom-")
+      )
+        return;
       if (experience?.open() && !payload.startsWith("zoom-")) {
         if (payload === "search") $("#settings-search")?.focus();
         else if (payload === "preferences") settings().catch(toast);
@@ -1811,6 +1875,14 @@ window.addEventListener("focus", () => {
 
 document.addEventListener("keydown", (e) => {
   if (e.isComposing) return;
+  if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+    const target = e.target.closest?.("[data-context]");
+    if (target && !target.closest("[inert]")) {
+      e.preventDefault();
+      if (!e.repeat) openContextMenu(target, e.target).catch(toast);
+      return;
+    }
+  }
   if (e.metaKey && !e.altKey && ["-", "_", "=", "+", "0"].includes(e.key)) {
     e.preventDefault();
     act(

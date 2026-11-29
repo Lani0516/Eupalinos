@@ -30,7 +30,7 @@ export async function inspector(s) {
     return;
   }
   $("#githead").innerHTML =
-    `<span class="branch-label">${icon("GitBranch", 15)}${esc(s.root?.branch || t("Source control"))}</span>${root ? button("gitmenu", "Ellipsis", "Git actions") : ""}`;
+    `<span class="branch-label">${icon("GitBranch", 15)}${esc(s.root?.branch || t("Source control"))}</span>${root ? button("gitmenu", "Ellipsis", "Git actions", 'aria-haspopup="menu" aria-expanded="false"') : ""}`;
   $("#inspect-tabs").innerHTML =
     [
       ["files", "All files"],
