@@ -71,11 +71,14 @@ jobs:
         run: |
           umask 077
           keys=$(mktemp -d "$RUNNER_TEMP/nac-sign.XXXXXX")
-          trap 'rm -f "$keys/nac.key" "$keys/nac.key.pub"; rmdir "$keys"' EXIT
+          trap 'rm -f "$keys/nac.key" "$keys/nac.key.pub" "$keys/probe" "$keys/probe.sig"; rmdir "$keys"' EXIT
           export TAURI_SIGNING_PRIVATE_KEY="$keys/nac.key"
-          printf '%s\n' "$SIGNING_KEY" > "$TAURI_SIGNING_PRIVATE_KEY"
+          printf '%s' "$SIGNING_KEY" | tr -d '\r\n' > "$TAURI_SIGNING_PRIVATE_KEY"
           unset SIGNING_KEY
           node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey" > "$TAURI_SIGNING_PRIVATE_KEY.pub"
+          printf 'NAC release signer check\n' > "$keys/probe"
+          env -u TAURI_SIGNING_PRIVATE_KEY node_modules/.bin/tauri signer sign \
+            --private-key-path "$TAURI_SIGNING_PRIVATE_KEY" --app-version "$NAC_RELEASE_VERSION" "$keys/probe" >/dev/null
           umask 022
           npm run release:mac
           hdiutil verify "release/v$NAC_RELEASE_VERSION/NAC-macOS-universal.dmg"
