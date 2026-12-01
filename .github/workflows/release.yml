@@ -14,7 +14,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: nac-macos-release
+  group: eupalinos-macos-release
   queue: max
 
 jobs:
@@ -44,9 +44,13 @@ jobs:
     if: needs.plan.outputs.package == 'true'
     runs-on: macos-latest
     timeout-minutes: 40
+    permissions:
+      contents: write
     env:
       NAC_RELEASE_VERSION: ${{ needs.plan.outputs.version }}
       NAC_RELEASE_BUILD: ${{ needs.plan.outputs.build }}
+      NAC_RELEASE_NOTES: .context/release-notes.md
+      MERGE_SHA: ${{ needs.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +68,10 @@ jobs:
         run: |
           npm run fmt:check
           npm test
+      - name: Prepare changes and contributor release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-release.mjs notes "$NAC_RELEASE_NOTES"
       - name: Build and sign the universal release
         env:
           SIGNING_KEY: ${{ secrets.NAC_UPDATE_SIGNING_KEY }}
@@ -82,15 +90,10 @@ jobs:
           umask 022
           npm run release:mac
           hdiutil verify "release/v$NAC_RELEASE_VERSION/NAC-macOS-universal.dmg"
-      - name: Check out the separate public download repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Lani0516/nac-releases
-          ref: main
-          path: .handoff
-          ssh-key: ${{ secrets.NAC_RELEASE_DEPLOY_KEY }}
-      - name: Hand off the four release assets
-        run: bash scripts/handoff-release.sh .handoff "release/v$NAC_RELEASE_VERSION"
+      - name: Publish verified assets to this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-release.mjs publish "release/v$NAC_RELEASE_VERSION"
 
   confirm:
     needs: [plan, package]
@@ -103,14 +106,17 @@ jobs:
     steps:
       - name: Confirm anonymous access to the published build
         run: |
-          url="https://github.com/Lani0516/nac-releases/releases/download/v$VERSION/latest.json"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/latest.json"
           for attempt in {1..60}; do
             if curl -q -fsSL --max-time 12 "$url" -o "$RUNNER_TEMP/latest.json"; then
               jq -e --arg v "$VERSION" --arg b "$BUILD" '.version == $v and .build == $b' "$RUNNER_TEMP/latest.json"
-              echo "Published [NAC v$VERSION](https://github.com/Lani0516/nac-releases/releases/tag/v$VERSION)." >> "$GITHUB_STEP_SUMMARY"
+              for asset in NAC-macOS-universal.dmg NAC.app.tar.gz NAC.app.tar.gz.sig; do
+                curl -q -fsSL --retry 3 --max-time 120 "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$asset" -o /dev/null
+              done
+              echo "Published [Eupalinos v$VERSION](https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION)." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 8
           done
-          echo 'Public release not confirmed. Check the Publish NAC workflow in nac-releases.' >&2
+          echo 'Public release not confirmed. Check the release draft and package job in this repository.' >&2
           exit 1

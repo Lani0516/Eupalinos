@@ -852,12 +852,17 @@ mod tests {
             guided.instruction.contains("Keep the ticket number")
                 && guided.instruction.contains("\"branch_prefixes\":[]")
         );
+        let bounded = naming_request(&db, key, chat, &"字".repeat(30000))
+            .unwrap()
+            .unwrap();
+        assert!(bounded.instruction.len() < 9000);
+        assert!(!bounded.has_proposal);
         assert!(finish_names(
             &mut db,
             key,
             chat,
             &req,
-            Some((&json!({"title":"x","branch":"../escape"}), "session-one"))
+            Some(&json!({"title":"x","branch":"../escape"}))
         )
         .is_err());
         db.execute(
@@ -873,10 +878,7 @@ mod tests {
             key,
             chat,
             &req,
-            Some((
-                &json!({"title":"Model title","branch":"fix/sidebar"}),
-                "session-one"
-            ))
+            Some(&json!({"title":"Model title","branch":"fix/sidebar"}))
         )
         .is_err());
         finish_names(
@@ -884,20 +886,14 @@ mod tests {
             key,
             chat,
             &req,
-            Some((
-                &json!({"title":"Model title","branch":"team/sidebar"}),
-                "session-one",
-            )),
+            Some(&json!({"title":"Model title","branch":"team/sidebar"})),
         )
         .unwrap();
         assert_eq!(
             git(&dir, &["branch", "--show-current"]).unwrap().trim(),
             "team/sidebar"
         );
-        assert_eq!(
-            db::chat(&db, chat).unwrap().2.as_deref(),
-            Some("session-one")
-        );
+        assert_eq!(db::chat(&db, chat).unwrap().2.as_deref(), None);
         assert!(naming_request(&db, key, chat, "Later").unwrap().is_none());
         assert_eq!(
             db.query_row(
@@ -921,10 +917,7 @@ mod tests {
             root_id,
             chat,
             &req,
-            Some((
-                &json!({"title":"Agent title","branch":"ignored"}),
-                "session-two",
-            )),
+            Some(&json!({"title":"Agent title","branch":"ignored"})),
         )
         .unwrap();
         assert_eq!(
@@ -938,6 +931,47 @@ mod tests {
                 .get::<_, String>(0))
                 .unwrap(),
             "Agent title"
+        );
+        let local = new(&mut db, "", "");
+        let (root_id, chat) = (
+            local["root"].as_str().unwrap(),
+            local["chat"].as_str().unwrap(),
+        );
+        let req = naming_request(&db, root_id, chat, "Fix naming")
+            .unwrap()
+            .unwrap();
+        // Recover a proposal saved by an older app without resuming its helper session.
+        db.execute("UPDATE workspace_naming SET proposal=?,session='legacy-helper' WHERE root=?", params![
+            json!({"title":"Recovered title","branch":"team/recovered","stem":"team/recovered"}).to_string(), root_id,
+        ]).unwrap();
+        assert!(
+            naming_request(&db, root_id, chat, "ignored")
+                .unwrap()
+                .unwrap()
+                .has_proposal
+        );
+        finish_names(&mut db, root_id, chat, &req, None).unwrap();
+        assert_eq!(db::chat(&db, chat).unwrap().2, None);
+        assert_eq!(
+            git(&root(&db, root_id).unwrap(), &["branch", "--show-current"])
+                .unwrap()
+                .trim(),
+            "team/recovered"
+        );
+        let local = new(&mut db, "", "");
+        let (root_id, chat) = (
+            local["root"].as_str().unwrap(),
+            local["chat"].as_str().unwrap(),
+        );
+        let req = naming_request(&db, root_id, chat, "Fix naming")
+            .unwrap()
+            .unwrap();
+        finish_names(&mut db, root_id, chat, &req, Some(&req.fallback)).unwrap();
+        assert_eq!(
+            git(&root(&db, root_id).unwrap(), &["branch", "--show-current"])
+                .unwrap()
+                .trim(),
+            "team/fix-naming"
         );
     }
     #[test]

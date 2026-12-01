@@ -386,7 +386,7 @@ pub fn start(
         return Err("The prompt exceeds 96 KiB".into());
     }
     let mut db = db::open(&data)?;
-    let (root, provider, mut resume) = db::chat(&db, &key)?;
+    let (root, provider, resume) = db::chat(&db, &key)?;
     let dir = db::root(&db, &root)?;
     let exe = executable(&db, &provider)?;
     {
@@ -402,22 +402,17 @@ pub fn start(
         crate::models::resolve_for_launch(&db, &data, &provider, &root, &mut options)?;
         if let Some(request) = crate::git::naming_request(&db, &root, &key, &prompt)? {
             notify(&app, &key);
-            if let Some(saved) = &request.saved_session {
+            if request.has_proposal {
                 crate::git::finish_names(&mut db, &root, &key, &request, None)?;
-                resume = Some(saved.clone());
             } else {
-                let (names, session) = naming::run(
-                    cli_command(&exe, &dir, &db, &root)?,
-                    &jobs,
-                    &key,
-                    &provider,
-                    &options,
-                    &request.instruction,
-                    &db,
-                )?;
-                crate::git::finish_names(&mut db, &root, &key, &request, Some((&names, &session)))?;
-                resume = Some(session);
+                let names = naming::run(&jobs, &key, &request.instruction, &db, &root)?
+                    .filter(|names| request.validate(&dir, names).is_ok())
+                    .unwrap_or_else(|| request.fallback.clone());
+                crate::git::finish_names(&mut db, &root, &key, &request, Some(&names))?;
             }
+            // Keep helper token usage, but its context and auth are not the task's.
+            db.execute("DELETE FROM chat_status WHERE chat=?", [&key])
+                .map_err(err)?;
             let setup = after_naming(&db, &root);
             let _ = app.emit(
                 "workspace-named",

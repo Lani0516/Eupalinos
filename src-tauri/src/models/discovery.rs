@@ -49,7 +49,11 @@ fn rpc(
     Ok(reply["result"].take())
 }
 
-fn codex(mut stdin: ChildStdin, out: &mut impl BufRead) -> Result<Vec<Model>> {
+fn codex(
+    mut stdin: ChildStdin,
+    out: &mut impl BufRead,
+    subscription_only: bool,
+) -> Result<Vec<Model>> {
     rpc(
         &mut stdin,
         out,
@@ -58,11 +62,23 @@ fn codex(mut stdin: ChildStdin, out: &mut impl BufRead) -> Result<Vec<Model>> {
         json!({"clientInfo":{"name":"eupalinos","version":env!("CARGO_PKG_VERSION")},"capabilities":{}}),
     )?;
     send(&mut stdin, json!({"method":"initialized"}))?;
+    if subscription_only {
+        let account = rpc(
+            &mut stdin,
+            out,
+            2,
+            "account/read",
+            json!({"refreshToken":false}),
+        )?;
+        if !codex_subscription(&account) {
+            return Ok(vec![]);
+        }
+    }
     let mut entries = Vec::new();
     let mut ids = HashSet::new();
     let mut cursors = HashSet::new();
     let mut params = json!({"limit":100,"includeHidden":false});
-    for request in 2.. {
+    for request in 3.. {
         let page = rpc(&mut stdin, out, request, "model/list", params.clone())?;
         for model in page["data"]
             .as_array()
@@ -113,6 +129,7 @@ pub(super) fn discover(
     mut cmd: Command,
     dir: &Path,
     selected: Option<&str>,
+    subscription_only: bool,
 ) -> Result<Vec<Model>> {
     cmd.current_dir(dir)
         .env("PATH", crate::agent::search_path())
@@ -151,7 +168,7 @@ pub(super) fn discover(
     thread::spawn(move || {
         let mut out = BufReader::new(stdout.take(8 * 1024 * 1024));
         let result = if is_codex {
-            codex(stdin, &mut out)
+            codex(stdin, &mut out, subscription_only)
         } else {
             claude(stdin, &mut out, selected.as_deref())
         };
@@ -164,4 +181,106 @@ pub(super) fn discover(
     let _ = child.kill();
     let _ = child.wait();
     result?
+}
+
+fn codex_subscription(value: &Value) -> bool {
+    value["account"]["type"] == "chatgpt"
+        && matches!(
+            value["account"]["planType"].as_str(),
+            Some("plus" | "pro" | "team" | "business" | "enterprise" | "edu" | "education")
+        )
+}
+
+fn claude_subscription(value: &Value) -> bool {
+    value["loggedIn"] == true
+        && matches!(
+            value["authMethod"].as_str(),
+            Some("claude.ai" | "oauth_token")
+        )
+        && value["apiProvider"] == "firstParty"
+        && matches!(
+            value["subscriptionType"].as_str(),
+            Some("pro" | "max" | "team" | "enterprise" | "ultra")
+        )
+}
+
+pub(super) fn claude_subscribed(mut cmd: Command, dir: &Path) -> Result<bool> {
+    cmd.current_dir(dir)
+        .args(["auth", "status", "--json"])
+        .env("PATH", crate::agent::search_path())
+        .env_remove("CLAUDECODE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().map_err(err)?;
+    let out = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(serde_json::from_reader::<_, Value>(out.take(65536)));
+    });
+    let result = rx.recv_timeout(Duration::from_secs(10));
+    let _ = child.kill();
+    let status = child.wait();
+    Ok(status.is_ok_and(|s| s.success())
+        && result
+            .ok()
+            .and_then(std::result::Result::ok)
+            .is_some_and(|v| claude_subscription(&v)))
+}
+
+#[cfg(test)]
+mod subscription_tests {
+    use super::*;
+
+    #[test]
+    fn claude_auth_requires_a_successful_process_and_complete_subscription_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let paid = json!({"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}).to_string();
+        for (body, status, expected) in [
+            (paid.as_str(), "0", true),
+            (paid.as_str(), "1", false),
+            ("{}", "0", false),
+        ] {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args([
+                "-c",
+                "printf '%s' \"$1\"; exit \"$2\"",
+                "auth-fixture",
+                body,
+                status,
+            ]);
+            assert_eq!(claude_subscribed(cmd, dir.path()).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn only_confirmed_subscription_accounts_can_name_workspaces() {
+        for plan in ["plus", "pro", "business", "enterprise", "edu"] {
+            assert!(codex_subscription(
+                &json!({"account":{"type":"chatgpt","planType":plan}})
+            ));
+        }
+        for account in [
+            Value::Null,
+            json!({"type":"apiKey"}),
+            json!({"type":"chatgpt","planType":"free"}),
+            json!({"type":"chatgpt"}),
+        ] {
+            assert!(!codex_subscription(&json!({"account":account})));
+        }
+        let paid = json!({"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"});
+        assert!(claude_subscription(&paid));
+        for (field, value) in [
+            ("loggedIn", json!(false)),
+            ("authMethod", json!("api_key")),
+            ("authMethod", json!("api_key_helper")),
+            ("apiProvider", json!("bedrock")),
+            ("subscriptionType", Value::Null),
+            ("subscriptionType", json!("free")),
+        ] {
+            let mut v = paid.clone();
+            v[field] = value;
+            assert!(!claude_subscription(&v));
+        }
+    }
 }

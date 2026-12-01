@@ -38,6 +38,8 @@ if [[ $arch == universal ]]; then
     cp "$bundles/macos/$app.tar.gz" "$out/NAC.app.tar.gz"
     cp "$bundles/macos/$app.tar.gz.sig" "$out/NAC.app.tar.gz.sig"
     node scripts/release-manifest.mjs "$out" "$version"
+    NAC_VERIFY_RELEASE="$PWD/$out" cargo test --quiet --manifest-path src-tauri/Cargo.toml \
+        updates::release_tests::signed_release_matches_the_pinned_key_and_announced_version -- --ignored
     echo "Public release assets: $out"
 else
     ditto "$bundle" "release/$app"

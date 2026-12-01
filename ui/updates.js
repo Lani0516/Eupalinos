@@ -54,6 +54,10 @@ export function paintUpdates() {
   notice.hidden = !visible;
   if (visible) {
     notice.querySelector("strong").textContent = updateStatus().message;
+    notice.querySelector("[data-update-notes]").textContent = L(
+      "What's new",
+      "更新內容",
+    );
     const install = notice.querySelector("[data-update-install]");
     install.textContent =
       phase === "ready"
@@ -146,6 +150,13 @@ export function setUpdateMode(value) {
 export async function startUpdates(value) {
   const notice = $("#update-notice");
   notice.querySelector("[data-update-install]").onclick = install;
+  notice.querySelector("[data-update-notes]").onclick = async () => {
+    try {
+      await call("update_release_notes", { version });
+    } catch (error) {
+      toast(String(error));
+    }
+  };
   notice.querySelector("[data-update-later]").onclick = () => {
     dismissed = version;
     visible = false;

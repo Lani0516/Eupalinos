@@ -16,6 +16,10 @@ await writeFile(
     {
       version,
       build: process.env.NAC_RELEASE_BUILD,
+      notes: process.env.NAC_RELEASE_NOTES
+        ? await readFile(process.env.NAC_RELEASE_NOTES, "utf8")
+        : undefined,
+      pub_date: new Date().toISOString(),
       platforms: { "darwin-aarch64": asset, "darwin-x86_64": asset },
     },
     null,
