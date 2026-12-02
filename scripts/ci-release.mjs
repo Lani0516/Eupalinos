@@ -68,12 +68,9 @@ async function plan() {
     console.log("Direct main push with no merged PR. Skipping release.");
     return;
   }
-  // Opaque identifier for recognizing a retried build without publishing any private repo metadata.
+  // Keep the existing build identity so migrated releases remain retry-safe.
   const build = createHash("sha256").update(sha).digest("hex");
-  const url = new URL(
-    "../../download/v" + version + "/latest.json",
-    config.plugins.updater.endpoints[0],
-  );
+  const url = `https://github.com/${env.GITHUB_REPOSITORY}/releases/download/v${version}/latest.json`;
   const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
   if (response.ok) {
     const prior = await response.json();
@@ -87,7 +84,7 @@ async function plan() {
     `sha=${sha}\nversion=${version}\nbuild=${build}\npackage=${!response.ok}\n`,
   );
   console.log(
-    "NAC " +
+    "Eupalinos " +
       version +
       (response.ok ? " is already published." : " is ready to build."),
   );

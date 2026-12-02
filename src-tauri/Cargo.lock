@@ -2208,6 +2208,7 @@ dependencies = [
  "fs2",
  "glob",
  "libc",
+ "minisign-verify",
  "nac-tools",
  "notify",
  "portable-pty",

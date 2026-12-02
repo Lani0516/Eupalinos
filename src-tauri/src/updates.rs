@@ -26,8 +26,10 @@ fn restart(app: &AppHandle, dir: &Path) {
     app.request_restart();
 }
 
-pub fn restore_focus(app: &AppHandle, dir: &Path) {
+fn restore_focus(app: &AppHandle, dir: &Path) {
     if std::fs::remove_file(dir.join(RELAUNCH)).is_ok() {
+        #[cfg(target_os = "macos")]
+        let _ = app.show();
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.show();
             let _ = window.set_focus();
@@ -127,6 +129,10 @@ impl Updates {
                 .is_some_and(|urls| !urls.is_empty());
         let mut offered = self.offered.lock().await;
         if op == "update_startup" {
+            // LaunchServices can apply its background-launch flag after native
+            // setup. Restore focus once the frontend is alive, before it waits
+            // for animation frames that an occluded WKWebView may suspend.
+            restore_focus(app, dir);
             let result = if enabled && !self.launched.swap(true, Ordering::SeqCst) {
                 let (app, dir) = (app.clone(), dir.to_owned());
                 tauri::async_runtime::spawn_blocking(move || apply_staged(&app, &dir))
@@ -147,6 +153,22 @@ impl Updates {
             return Err("Install Eupalinos in Applications to update.".into());
         }
         match op {
+            "update_release_notes" => {
+                let update = offered
+                    .as_ref()
+                    .filter(|u| data["version"].as_str() == Some(&u.version))
+                    .ok_or("Check for updates again.")?;
+                let url = format!(
+                    "https://github.com/Lani0516/Eupalinos/releases/tag/v{}",
+                    update.version
+                );
+                #[cfg(not(feature = "desktop-qa"))]
+                std::process::Command::new("/usr/bin/open")
+                    .arg(&url)
+                    .spawn()
+                    .map_err(err)?;
+                Ok(json!(url))
+            }
             "update_check" => {
                 let updater = app
                     .updater_builder()
@@ -194,6 +216,46 @@ impl Updates {
                 Ok(Value::Null)
             }
             _ => Err("Unknown update operation".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use minisign_verify::{PublicKey, Signature};
+
+    #[test]
+    #[ignore = "packaging check; requires NAC_VERIFY_RELEASE pointing to signed release assets"]
+    fn signed_release_matches_the_pinned_key_and_announced_version() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("NAC_VERIFY_RELEASE").expect("release directory"),
+        );
+        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("latest.json")).unwrap()).unwrap();
+        let signature = std::fs::read_to_string(dir.join("NAC.app.tar.gz.sig")).unwrap();
+        let decode = |s: &str| String::from_utf8(STANDARD.decode(s.trim()).unwrap()).unwrap();
+        let key = PublicKey::decode(&decode(
+            config["plugins"]["updater"]["pubkey"].as_str().unwrap(),
+        ))
+        .unwrap();
+        let sig = Signature::decode(&decode(&signature)).unwrap();
+        let bytes = std::fs::read(dir.join("NAC.app.tar.gz")).unwrap();
+        key.verify(&bytes, &sig, true)
+            .expect("release signature must match the app's pinned public key");
+        let versions: Vec<_> = sig
+            .trusted_comment()
+            .split('\t')
+            .filter_map(|s| s.strip_prefix("version:"))
+            .collect();
+        assert_eq!(versions, [manifest["version"].as_str().unwrap()]);
+        for platform in ["darwin-aarch64", "darwin-x86_64"] {
+            assert_eq!(
+                manifest["platforms"][platform]["signature"],
+                signature.trim()
+            );
         }
     }
 }

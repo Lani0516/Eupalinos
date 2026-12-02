@@ -27,6 +27,9 @@ shell-words = "1"
 fs2 = "0.4"
 notify = { version = "8.2", default-features=false, features= ["macos_fsevent"] }
 
+[dev-dependencies]
+minisign-verify = "0.3.0"
+
 [profile.release]
 opt-level = "s"
 lto = "thin"

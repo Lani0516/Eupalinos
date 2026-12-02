@@ -239,7 +239,6 @@ fn main() {
             }
             db::init(&dir)?;
             let recovery_issue = git::archive::recover(&db::open(&dir)?, &workspaces).err();
-            updates::restore_focus(app.handle(), &dir);
             app.manage(Runtime {
                 dir,
                 workspaces,

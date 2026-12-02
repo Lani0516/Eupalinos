@@ -97,6 +97,15 @@
           "Update notice",
         );
         if (update_scenario === "notify") {
+          assert(
+            el("[data-update-notes]").textContent === "更新內容" &&
+              (await call("update_release_notes", {
+                version: version.replace("-qa.1", "-qa.2"),
+              })) ===
+                "https://github.com/Lani0516/Eupalinos/releases/tag/v" +
+                  version.replace("-qa.1", "-qa.2"),
+            "The update notice opens this version's changes and contributors",
+          );
           await call("qa_capture", { name: "update-available" });
           await click("[data-update-later]");
           assert(notice.hidden, "Later dismisses the update notice");
@@ -1267,7 +1276,7 @@
         (await call("history", { chat: quickChat.id })).filter(
           (m) => m.role === "user" && m.body === quickText,
         ).length === 1,
-      "The naming session resumes on its chosen branch with one visible user prompt",
+      "The task starts on its named branch with one visible user prompt",
     );
     assert(
       quickChat.model === "fixture-standard" &&

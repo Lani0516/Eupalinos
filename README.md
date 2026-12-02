@@ -6,9 +6,9 @@
 
 ## 開啟應用程式
 
-登入有此儲存庫讀取權限的 GitHub 帳號下載 DMG。適用於 macOS 13 以上的 Apple Silicon 和 Intel Mac。開啟 DMG 後，把 App 拖進「應用程式」資料夾，再從 Finder 開啟。舊版以 NAC 名稱發行，升級時請先關閉舊 App，兩者共用同一份本機資料。安裝檔使用 ad-hoc 簽章，首次開啟時 macOS 可能會顯示安全性提示。[下載最新 DMG](https://github.com/Lani0516/eupalinos/releases/latest/download/NAC-macOS-universal.dmg)
+直接下載公開 DMG，不需登入 GitHub。適用於 macOS 13 以上的 Apple Silicon 和 Intel Mac。開啟 DMG 後，把 App 拖進「應用程式」資料夾，再從 Finder 開啟。舊版以 NAC 名稱發行，升級時請先關閉舊 App，兩者共用同一份本機資料。安裝檔使用 ad-hoc 簽章，首次開啟時 macOS 可能會顯示安全性提示。[下載最新 DMG](https://github.com/Lani0516/Eupalinos/releases/latest/download/NAC-macOS-universal.dmg)
 
-現有發行版請從私人 GitHub Releases 手動下載 DMG 更新。App 內的更新功能仍指向舊的下載來源。
+App 在啟動時及每四小時檢查更新，右下角顯示新版通知。按「更新內容」可查看該版變更與 contributors，按「更新並重開」會驗證簽章、安裝並重新開啟，也可以選「稍後」。**Settings → General → Updates** 可選通知、自動下載後於下次啟動套用，或僅手動檢查。舊版若仍連到已停用的 `nac-releases`，需先從這裡手動安裝一次含新更新來源的版本，之後即可在 App 內更新。
 
 自行建置時，`npm run package:mac` 會在 `release/` 產生本機架構的 DMG、ZIP 與 App。可以在專案根目錄執行以下命令開啟。
 
@@ -16,7 +16,7 @@
 open "release/Eupalinos.app"
 ```
 
-- **本機專案**　在本機工作區按 **⌘N**，直接輸入任務，再按 **Create** 或平常送出訊息的快捷鍵。Eupalinos 先開啟聊天與獨立 worktree。留白的工作區名稱和分支名稱由選定的 agent 用第一則訊息決定。Eupalinos 驗證並切到分支後，同一個 CLI session 接續執行任務。Shift＋Enter 可換行。留白按 **Create** 會開啟空聊天，等第一則訊息再命名。點左上角的專案名稱可依名稱或路徑搜尋專案，也能從 **Add project** 加入本機儲存庫。切換專案時會保留任務草稿與手動填寫的名稱。頂端分支按鈕可以搜尋本機或遠端追蹤分支，也可以在 **Tags** 選標籤為起點。需要手動指定名稱時展開選單底部的 **Workspace options**。**加入專案** 可以開啟本機 Git 儲存庫、瀏覽目前 gh 帳號可存取的 GitHub 專案、貼上 HTTPS／SSH 儲存庫網址，或使用 **快速開始** 建立含初始提交的本機專案。近期專案可直接選取。點選 **My workspaces** 可收合或展開整份清單。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
+- **本機專案**　在本機工作區按 **⌘N**，直接輸入任務，再按 **Create** 或平常送出訊息的快捷鍵。Eupalinos 先開啟聊天與獨立 worktree。留白的工作區名稱和分支名稱由獨立的輕量命名步驟決定。Eupalinos 驗證並切到分支後，再以聊天選定的模型開啟正式任務 session。Shift＋Enter 可換行。留白按 **Create** 會開啟空聊天，等第一則訊息再命名。點左上角的專案名稱可依名稱或路徑搜尋專案，也能從 **Add project** 加入本機儲存庫。切換專案時會保留任務草稿與手動填寫的名稱。頂端分支按鈕可以搜尋本機或遠端追蹤分支，也可以在 **Tags** 選標籤為起點。需要手動指定名稱時展開選單底部的 **Workspace options**。**加入專案** 可以開啟本機 Git 儲存庫、瀏覽目前 gh 帳號可存取的 GitHub 專案、貼上 HTTPS／SSH 儲存庫網址，或使用 **快速開始** 建立含初始提交的本機專案。近期專案可直接選取。點選 **My workspaces** 可收合或展開整份清單。右欄可看檔案、修改、diff 與 review 留言。**Settings → Repositories → 儲存庫名稱** 可設定建立 worktree 時的 setup command 和 **Start Dev** 執行的命令。
 - **工作區的 Git 設定**　每個儲存庫的 Git 設定優先。未指定的項目依序讀取 `AGENTS.md`、`CONTRIBUTING.md`、`.github/CONTRIBUTING.md`、`README.md`，可辨識 `Branch prefix: team/`、`Base branch: develop`，以及分支說明中的 `feature/<slug>`、`fix/<description>` 這類格式。Agent 會依任務從專案指定的格式中選擇。專案未指定時採用 **Settings → Git** 設定的個人前綴，留空時由 agent 選擇 `feat/`、`fix/`、`chore/` 等類型。起點預設採用 Git 的儲存庫預設分支。自動命名遇到同名分支會加上 `-2`、`-3` 等序號。
 - **CLI 聊天**：由 **＋** 建立 Codex、Claude Code、Cursor Agent 或 OpenCode 聊天。使用各 CLI 原有的帳號和模型設定。若 Finder 啟動後尋找不到 CLI，到 **Settings → Agents** 選取代理，用資料夾按鈕選擇執行檔，即可看到偵測結果。需要操作 CLI 自己的授權對話時，從底部 **＋ → Interactive agent CLI** 進入它的互動界面。
 - **SSH 專案**：從歡迎畫面選 **Connect via SSH**，或在 **＋** 視窗左上角選 **Remote (SSH)**。點選 SSH 設定檔中的主機別名，或輸入 `user@host`。若 OpenSSH 要求確認主機金鑰、輸入密碼或多因子驗證，直接在視窗內的終端完成。連線後從遠端家目錄逐層點選，也可輸入絕對路徑，或用 **New folder…** 在目前位置建立子資料夾。確認位置和專案名稱後按 **Add project**，檔案樹與終端即開在所選目錄。重新開啟專案時會重用有效連線或重新連線。
@@ -46,6 +46,8 @@ GitHub 連線沿用本機 `gh`。已登入時，裝置列顯示目前帳號的�
 在 **General** 可指定 Enter 或 ⌘Enter 傳送、後續訊息排隊或中斷再繼續、完成音效與背景通知、手動排序，以及長文字貼上行為。輸入區支援貼上、拖放圖片和選取文字檔；超過 5,000 字元可自動轉為附件。超過三個附件時可展開完整清單，逐一檢查或移除。圖片和文字存在該 worktree 的 `.context/attachments/`，新附件目錄含 Git 忽略規則。Codex 另以 `--image` 接收圖片，其他 CLI 會取得工作區檔案參照。
 
 **Usage** 和輸入框上方只顯示 CLI 實際回報的資訊。用量頁可依代理查看輸入與輸出 token，破折號代表缺少回報值。新聊天的輸入框會先留給草稿，有數據後才出現用量列。**Agents** 可覆寫執行檔位置。
+
+工作區自動命名會先確認 CLI 的登入方案。Codex 已登入付費 ChatGPT 方案且模型清單提供 `gpt-6-luna` 時，使用 Luna 的低推理強度與標準速度；否則檢查 Claude 訂閱並使用可用的 Haiku。兩者都有時優先用 Codex。無法確認訂閱、指定模型不可用或命名失敗時，用本機任務摘要命名，不呼叫其他模型。命名只接收最多 2,000 字元的任務摘要及命名規則，在暫存目錄中執行，不續用到正式聊天；正式任務的模型、強度、速度與續聊設定維持原選擇。
 
 在 **設定 → 預設模型** 可將可用模型拖到上方、點選模型加入，或用方向按鈕更改順序。選取預設後可設定推理強度和速度。第一項會用於新聊天與新工作區。聊天輸入框的模型選單可切換同一代理的模型，下一則訊息會採用所選設定。清單留空時，Codex 與 Claude Code 會先顯示帳號建議的具體模型與可用強度。
 
@@ -95,7 +97,11 @@ npm run package:mac
 
 ### 發布 macOS 版本
 
-已發行的 DMG 和簽署更新套件集中在同一個私人倉庫。現有 **Release macOS** 工作流程仍依賴舊下載庫，直接發佈到私人 Releases 的流程待切換。[私人發行紀錄](https://github.com/Lani0516/eupalinos/releases)
+DMG、更新套件、簽章與 `latest.json` 全部放在公開的 [Eupalinos Releases](https://github.com/Lani0516/Eupalinos/releases)。合併 PR 到 `main` 後，**Release macOS** 自動執行測試、建置 Apple Silicon／Intel 通用版、簽署更新套件，再建立 Release 草稿。四個檔案的大小與 SHA-256 均核對成功後才公開，最後驗證匿名下載。開啟 PR 本身不發版。
+
+Release notes 由 GitHub 依上一個較低版本的正式 Release 自動產生，包含 **What's Changed**、每個 PR 的作者與連結、首次貢獻者及完整比較連結。筆記也會放進更新 manifest。流程直接使用本 repo 的 `GITHUB_TOKEN`；僅發版 job 有 `contents: write`，不再需要獨立 release repo 或 deploy key。沿用既有 `NAC_UPDATE_SIGNING_KEY` Actions secret、公鑰與下載檔名。
+
+同版號重跑只會恢復對應 commit 的草稿；已公開的檔案不覆寫。較舊版本補跑不會取代較新版的 Latest，避免更新通知退回舊版。
 
 發版版號以 `tauri.conf.json` 為系列起點。每個合併的 PR 增加一個 patch 版號，同一份合併重跑沿用相同版號。開始新的 minor 或 major 系列時，同步更新來源版號與 `nac-ci-base-v<起始版號>`。
 

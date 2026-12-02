@@ -19,11 +19,12 @@ case "$prompt" in
     # Echo exact argv to the isolated transcript so QA can check what reached the process.
     python3 -c 'import json,sys; print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":json.dumps(sys.argv[1:])}}))' "$@"
     exit 0 ;;
-  "NAC workspace naming"*)
-    test -z "$(git branch --show-current)"
+  "Eupalinos workspace naming"*)
+    test ! -d .git
     case "$prompt" in *'"branch_prefixes":["topic/","fix/"]'*) ;; *) exit 3;; esac
     case "$prompt" in
-      *'Brief fixture turn'*) case "$*" in *'model_reasoning_effort="max"'*'service_tier="fast"'*'--model fixture-standard'*) ;; *) exit 5;; esac;;
+      *'Brief fixture turn'*)
+        case "$*" in *'service_tier="default"'*'model_reasoning_effort="low"'*'--ephemeral'*'--model gpt-6-luna'*) ;; *) exit 5;; esac;;
     esac
     echo '{"type":"thread.started","thread_id":"33333333-3333-4333-8333-333333333333"}'
     sleep 1
@@ -36,9 +37,10 @@ case "$prompt" in
 esac
 if [ "$prompt" = "Brief fixture turn" ]; then
     if [ "$(git branch --show-current)" = "topic/keyboard-navigation-2" ]; then
-        case "$*" in *'model_reasoning_effort="max"'*'service_tier="fast"'*"resume --json --model fixture-standard 33333333-3333-4333-8333-333333333333 -"*) ;; *) exit 4;; esac
+        case "$*" in *'model_reasoning_effort="max"'*'service_tier="fast"'*"exec --json --model fixture-standard -"*) ;; *) exit 4;; esac
     fi
     sleep 1
+    echo '{"type":"thread.started","thread_id":"55555555-5555-4555-8555-555555555555"}'
     echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":700},"model_context_window":2000},"rate_limits":{"primary":{"used_percent":12}}}}'
     printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Brief turn finished."}}'
     exit 0

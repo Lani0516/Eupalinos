@@ -34,11 +34,14 @@ else:
             continue
         if method == "initialize":
             result = {"userAgent": "Fixture"}
+        elif method == "account/read":
+            result = {"account": {"type": "chatgpt", "planType": "pro"}}
         elif method == "model/list" and req["params"].get("cursor") is None:
             result = {"data": [codex("gpt-6.2-sol","GPT-6.2 Sol",["low","medium","high","xhigh","max","ultra"],"medium",["priority","ultrafast"],True), {"id":"hidden-model","hidden":True}], "nextCursor":"fixture-page-two"}
         elif method == "model/list" and req["params"]["cursor"] == "fixture-page-two":
             rows = [codex("gpt-6.2-astra","GPT-6.2 Astra",["high","max"],"high",["priority"])]
             rows.extend([
+                codex("gpt-6-luna", "GPT-6-Luna", ["low", "medium"], "medium", ["priority"]),
                 codex("fixture-standard", "Fixture Standard", ["medium", "max", "ultra"], "medium", ["priority"]),
                 codex("fixture-compact", "Fixture Compact", ["low"], "low", []),
             ])

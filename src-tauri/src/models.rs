@@ -317,9 +317,9 @@ fn read_catalog(
     let mut cmd = Command::new(exe);
     if let Some(root) = root {
         cmd.envs(crate::db::workspace_environment(db, root)?);
-        discovery::discover(provider, cmd, &crate::db::root(db, root)?, selected)
+        discovery::discover(provider, cmd, &crate::db::root(db, root)?, selected, false)
     } else {
-        discovery::discover(provider, cmd, dir, selected)
+        discovery::discover(provider, cmd, dir, selected, false)
     }
 }
 
@@ -330,6 +330,47 @@ pub fn catalog(
     root: Option<&str>,
 ) -> Result<Vec<Model>> {
     read_catalog(db, dir, provider, root, None)
+}
+
+fn economical_choice(provider: &str, models: &[Model]) -> Option<Options> {
+    let model = models.iter().find(|m| match provider {
+        "codex" => m.id == "gpt-6-luna",
+        "claude" => m.matches("haiku") || m.id.starts_with("claude-haiku-"),
+        _ => false,
+    })?;
+    let effort = if model.efforts.is_empty() {
+        String::new()
+    } else {
+        ["none", "minimal", "low"]
+            .iter()
+            .find(|level| model.efforts.iter().any(|e| e == **level))?
+            .to_string()
+    };
+    Some(Options {
+        model: model.id.clone(),
+        effort,
+        speed: "standard".into(),
+    })
+}
+
+pub(crate) fn for_naming(
+    db: &Connection,
+    root: &str,
+    provider: &str,
+    dir: &Path,
+) -> Result<Option<Options>> {
+    let exe = agent::executable(db, provider)?;
+    let environment = crate::db::workspace_environment(db, root)?;
+    let command = || {
+        let mut cmd = Command::new(&exe);
+        cmd.envs(environment.clone());
+        cmd
+    };
+    if provider == "claude" && !discovery::claude_subscribed(command(), dir)? {
+        return Ok(None);
+    }
+    let models = discovery::discover(provider, command(), dir, None, true)?;
+    Ok(economical_choice(provider, &models))
 }
 
 fn resolve(options: &mut Options, list: &[Model]) -> Result<()> {
@@ -392,6 +433,40 @@ pub fn resolve_for_launch(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn naming_uses_only_the_requested_economical_models_at_standard_speed() {
+        let catalog = vec![
+            codex_model(&json!({"model":"gpt-6.2-sol","isDefault":true})).unwrap(),
+            codex_model(&json!({"model":"gpt-6-luna","supportedReasoningEfforts":[{"reasoningEffort":"high"},{"reasoningEffort":"low"}],"defaultReasoningEffort":"high"})).unwrap(),
+        ];
+        assert_eq!(
+            economical_choice("codex", &catalog),
+            Some(Options {
+                model: "gpt-6-luna".into(),
+                effort: "low".into(),
+                speed: "standard".into(),
+            })
+        );
+        assert!(economical_choice("codex", &catalog[..1]).is_none());
+        let claude = claude_models(
+            &json!({"models":[
+                {"value":"opus","resolvedModel":"claude-opus-fixture","supportsEffort":true,"supportedEffortLevels":["high"]},
+                {"value":"haiku","resolvedModel":"claude-haiku-fixture","supportsEffort":false}
+            ]}),
+            None,
+        );
+        assert_eq!(
+            economical_choice("claude", &claude),
+            Some(Options {
+                model: "claude-haiku-fixture".into(),
+                effort: String::new(),
+                speed: "standard".into(),
+            })
+        );
+        assert!(economical_choice("claude", &claude[..1]).is_none());
+        assert!(economical_choice("opencode", &catalog).is_none());
+    }
 
     #[test]
     fn codex_tiers_follow_each_model_and_account_catalog() {
@@ -480,7 +555,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         for provider in ["codex", "claude"] {
             let list =
-                discovery::discover(provider, Command::new(provider), temp.path(), None).unwrap();
+                discovery::discover(provider, Command::new(provider), temp.path(), None, false)
+                    .unwrap();
             let mut o = Options::default();
             resolve(&mut o, &list).unwrap();
             println!("{provider} recommendation: {} {}", o.model, o.effort);
