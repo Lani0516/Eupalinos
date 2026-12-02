@@ -10,6 +10,12 @@ import {
   showPicker,
 } from "./picker.js";
 import { bindModelField, modelField, newChoice } from "./model-choice.js";
+import {
+  bindAttachmentInput,
+  createAttachments,
+  paintAttachments,
+} from "./attachments.js";
+import { mountPromptEditor, promptMarkup } from "./prompt-editor.js";
 
 export function openWorkspaceForm({
   repos,
@@ -60,13 +66,15 @@ export function openWorkspaceForm({
       )
     : formDialog(
         `<header class="workspace-bar"><span id="dialog-title" hidden>${t("New workspace")}</span>${repoSelect}${branchControl}<span class="spacer"></span>${button("dismiss", "X", "Close")}</header>
-      <div class="dialog-body workspace-compose-body">${problem}<textarea name="draft" aria-label="${L("First message", "第一則訊息")}" placeholder="${L("What do you want to work on?", "你想做什麼？")}" autofocus></textarea></div>
-      <p class="dialog-error" role="alert" hidden></p><footer class="workspace-actions">${agentSelect}<span class="spacer"></span><button class="primary" type="submit" title="${t("Create workspace")} (${shortcut})"><span>${t("Create")}</span>${commandEnter ? icon("Command", 12) : ""}${icon("CornerDownLeft", 14)}</button></footer>`,
+      <div class="dialog-body workspace-compose-body">${problem}${promptMarkup({ id: "workspace-prompt", name: "draft", label: L("First message", "第一則訊息"), placeholder: L("What do you want to work on?", "你想做什麼？") })}<div class="attachments" hidden></div></div>
+      <p class="dialog-error" role="alert" hidden></p><footer class="workspace-actions">${agentSelect}<span class="spacer"></span><span class="workspace-paste-hint">${L("Paste images or drop files", "可貼上圖片或拖入檔案")}</span><button type="button" class="icon-button workspace-attach" aria-label="${t("Add attachment")}" title="${t("Add attachment")}">${icon("Plus", 18)}</button><button class="primary" type="submit" title="${t("Create workspace")} (${shortcut})"><span>${t("Create")}</span>${commandEnter ? icon("Command", 12) : ""}${icon("CornerDownLeft", 14)}</button></footer>`,
         submitWorkspace,
       );
   const form = d.querySelector("form");
   const selection = bindModelField(form, initial, state, manageModels);
-  const { repo, branch, base, draft } = form.elements;
+  const { repo, branch, base } = form.elements;
+  const draft = form.querySelector('[name="draft"]');
+  let attachments;
   const repoTrigger = form.querySelector(".project-trigger"),
     repoPanel = form.querySelector("#repo-picker");
   const repoSearch = repoPanel.querySelector("input"),
@@ -141,8 +149,40 @@ export function openWorkspaceForm({
     visibleCount = 80,
     revision = 0;
   let chooseRefOnLoad = startFrom;
+  let branchesReady = false;
+  function ready() {
+    submit.disabled = !branchesReady || !!attachments?.pending;
+  }
+  if (draft) {
+    attachments = createAttachments({
+      editor: () => draft.editor,
+      refresh() {
+        if (!form.isConnected) return;
+        paintAttachments(
+          form.querySelector(".attachments"),
+          attachments,
+          "workspace-attachments",
+        );
+        ready();
+        form.querySelector(".workspace-paste-hint").hidden =
+          attachments.clips.length > 0;
+      },
+    });
+    mountPromptEditor(draft, {
+      change: (_value, active) => attachments.reconcile(active),
+      preview: (clip) => attachments.preview(clip),
+    });
+    bindAttachmentInput(
+      draft,
+      form.querySelector(".workspace-compose-body"),
+      attachments,
+      () => state.settings.long_paste !== "off",
+    );
+    form.querySelector(".workspace-attach").onclick = () => attachments.pick();
+    draft.focus();
+  }
 
-  async function submitWorkspace({ draft, ...values }) {
+  async function submitWorkspace(values) {
     const caption = submit.querySelector("span") || submit,
       idle = caption.textContent;
     caption.textContent = attaching
@@ -180,7 +220,14 @@ export function openWorkspaceForm({
       caption.textContent = idle;
     }
     if (form.isConnected) d.close();
-    await enter(result, values.repo, draft, options);
+    await enter(
+      result,
+      values.repo,
+      draft?.value || "",
+      options,
+      attachments?.clips || [],
+    );
+    for (const clip of attachments?.clips || []) delete clip.bytes;
   }
   function select(ref) {
     base.value = ref.value;
@@ -256,6 +303,7 @@ export function openWorkspaceForm({
     closePicker();
     refs = [];
     error.hidden = true;
+    branchesReady = false;
     submit.disabled = trigger.disabled = true;
     select({ value: "", label: "…" });
     try {
@@ -284,7 +332,9 @@ export function openWorkspaceForm({
       if (attaching)
         branch.placeholder =
           (prefixFor(id, data.rules.prefixes[0]) || "") + attachBranch;
-      submit.disabled = trigger.disabled = false;
+      branchesReady = true;
+      trigger.disabled = false;
+      ready();
       if (chooseRefOnLoad) {
         chooseRefOnLoad = false;
         if (document.activeElement === draft && !draft.value) openPicker();
@@ -344,6 +394,7 @@ export function openWorkspaceForm({
         e.shiftKey ||
         e.altKey ||
         e.isComposing ||
+        draft.editor.composing ||
         e.keyCode === 229 ||
         (commandEnter && !e.metaKey && !e.ctrlKey)
       )

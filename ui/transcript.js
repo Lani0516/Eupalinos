@@ -1,6 +1,32 @@
 import { esc, icon } from "./common.js";
 import { L } from "./locale.js";
 
+function userPrompt(body) {
+  const file =
+    "\\.context/attachments/[0-9a-f-]{36}/attachment\\.(?:png|jpg|gif|webp|txt)";
+  const pattern = new RegExp(
+    `\\[((?:\\\\.|[^\\]\\n])+)\\]\\(@(${file})\\)|@(${file})`,
+    "gi",
+  );
+  let last = 0,
+    output = "",
+    images = 0,
+    files = 0;
+  for (const match of body.matchAll(pattern)) {
+    const path = match[2] || match[3],
+      image = !path.endsWith(".txt");
+    const caption =
+      match[1]?.replace(/\\([\\[\]])/g, "$1") ||
+      (image
+        ? L(`image #${++images}`, `圖片 #${images}`)
+        : L(`file #${++files}`, `檔案 #${files}`));
+    output += esc(body.slice(last, match.index));
+    output += `<button type="button" class="message-attachment" data-action="preview-attachment" data-path="${esc(path)}" data-name="${esc(caption)}" title="${esc(path)}" aria-label="${esc(L("Preview ", "預覽 ") + caption)}">${icon(image ? "ImagePlus" : "FileText", 14)}<span>${esc(caption)}</span></button>`;
+    last = match.index + match[0].length;
+  }
+  return output + esc(body.slice(last));
+}
+
 const glyph = {
   shell: "Terminal",
   read: "FileText",
@@ -175,7 +201,7 @@ function renderTurn(user, messages, active, options) {
       m.seq === reply || !["tool", "assistant", "commentary"].includes(m.role),
   );
   return (
-    (user ? `<div class="message user">${esc(user.body)}</div>` : "") +
+    (user ? `<div class="message user">${userPrompt(user.body)}</div>` : "") +
     activity(user, work, live, options) +
     output
       .map(

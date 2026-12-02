@@ -1,5 +1,12 @@
 import { build } from "esbuild";
-import { mkdir, copyFile, cp, readdir, unlink } from "node:fs/promises";
+import {
+  mkdir,
+  copyFile,
+  cp,
+  readdir,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 
 await mkdir("dist", { recursive: true });
 for (const name of await readdir("dist")) {
@@ -18,7 +25,7 @@ await Promise.all(
 await cp("ui/brands", "dist/brands", { recursive: true });
 await copyFile("src-tauri/icons/eupalinos.svg", "dist/eupalinos.svg");
 await copyFile("node_modules/@xterm/xterm/css/xterm.css", "dist/terminal.css");
-await build({
+const result = await build({
   entryPoints: { main: "ui/main.js" },
   bundle: true,
   splitting: true,
@@ -27,4 +34,7 @@ await build({
   minify: true,
   target: "safari15.5",
   legalComments: "eof",
+  metafile: true,
 });
+await mkdir(".context", { recursive: true });
+await writeFile(".context/ui-metafile.json", JSON.stringify(result.metafile));

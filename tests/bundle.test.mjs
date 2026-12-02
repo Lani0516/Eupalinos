@@ -3,16 +3,37 @@ import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { fileIcon } from "../ui/file-icons.js";
 
-test("the initial UI excludes terminal and Markdown engines", async () => {
+test("the initial UI excludes deferred editors, terminal and Markdown engines", async () => {
   const files = await readdir("dist");
-  const chunks = files.filter((f) => /^chunk-.*\.js$/.test(f));
-  const initial = await Promise.all(
-    ["main.js", ...chunks].map((f) => stat("dist/" + f)),
+  const { outputs } = JSON.parse(
+    await readFile(".context/ui-metafile.json", "utf8"),
   );
+  const eager = new Set();
+  function visit(path) {
+    if (eager.has(path)) return;
+    assert.ok(outputs[path], `Missing bundle metadata: ${path}`);
+    eager.add(path);
+    for (const edge of outputs[path].imports)
+      if (!edge.external && edge.kind === "import-statement") visit(edge.path);
+  }
+  // A shared chunk used only by lazy screens is not an initial download. Follow
+  // actual static import edges, preserving the same 110 KiB startup budget.
+  visit("dist/main.js");
+  const initial = await Promise.all([...eager].map((f) => stat(f)));
   assert.ok(
     initial.reduce((n, f) => n + f.size, 0) < 110 * 1024,
     "eager JS must stay below 110 KiB",
   );
+  const inputs = new Set(
+    [...eager].flatMap((path) => Object.keys(outputs[path].inputs)),
+  );
+  for (const name of [
+    "ui/terminal.js",
+    "ui/markdown.js",
+    "ui/prompt-editor.js",
+    "ui/attachments.js",
+  ])
+    assert.ok(!inputs.has(name), `${name} must stay lazy`);
   assert.equal(files.filter((f) => /^terminal-.*\.js$/.test(f)).length, 1);
   assert.equal(files.filter((f) => /^markdown-.*\.js$/.test(f)).length, 1);
   const html = await readFile("dist/index.html", "utf8");

@@ -66,6 +66,22 @@
   try {
     const { dir, again, remote_restart, update_scenario, version } =
       await call("qa_context");
+    if (window.qaUI) {
+      await window.qaUI({
+        call,
+        delay,
+        until,
+        el,
+        click,
+        action,
+        text,
+        assert,
+        dir,
+        again,
+      });
+      await call("qa_done", { ok: true, results });
+      return;
+    }
     if (window.qaModels) {
       await window.qaModels({
         call,
@@ -1516,7 +1532,7 @@
       }),
     );
     await until(() => el(".chip"), "Long paste converts to an attachment");
-    await action("remove-clip");
+    await click('#composer .chip [data-clip-action="remove"]');
     const control = (await call("state")).settings;
     assert(
       control.some((k) => k.key === "language" && k.value === "en"),
@@ -2194,12 +2210,13 @@
       () => el(".chip img")?.naturalWidth > 0,
       "Pasted image thumbnail renders in the composer",
     );
-    text(el("#prompt"), "Review the attached workspace preview.");
     el("#prompt").focus();
+    el("#prompt").setSelectionRange(0);
+    el("#prompt").editor.insertText("Review the attached workspace preview. ");
     await delay(240);
     checkUI(
-      el(".chip [data-action=remove-clip]").getBoundingClientRect().right <=
-        el(".composer-box").getBoundingClientRect().right,
+      el('#composer .chip [data-clip-action="remove"]').getBoundingClientRect()
+        .right <= el(".composer-box").getBoundingClientRect().right,
       "A long attachment name leaves its remove button inside the composer",
     );
     await call("qa_capture", { name: "composer" });
@@ -2230,14 +2247,16 @@
         el(".more-attachments").textContent.includes("2"),
       "A large attachment set leaves room for the draft and shows its overflow count",
     );
+    const attachmentDraft = el("#prompt").value;
     await click(".more-attachments");
     assert(
       document.querySelectorAll(".chip:not([hidden])").length === 5 &&
-        el("#prompt").value === "Review the attached workspace preview.",
+        el("#prompt").value === attachmentDraft,
       "Expanding the attachments preserves the message",
     );
-    for (let i = 0; i < 4; i++) await action("remove-clip");
-    await action("remove-clip");
+    for (let i = 0; i < 4; i++)
+      await click('#composer .chip [data-clip-action="remove"]');
+    await click('#composer .chip [data-clip-action="remove"]');
     text(el("#prompt"), "");
     const metrics = await call("usage", { chat });
     assert(
