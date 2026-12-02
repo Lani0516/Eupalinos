@@ -4,6 +4,20 @@ set -eu
 if [ "${1:-}" = "app-server" ]; then exec python3 "$(dirname "$0")/fixture-model-api.py" codex; fi
 prompt=$(cat)
 case "$prompt" in
+  "Verify inline attachments"*)
+    echo '{"type":"thread.started","thread_id":"11111111-1111-4111-8111-111111111111"}'
+    printf '%s' "$prompt" > "$NAC_DATA_DIR/attachment-prompt"
+    python3 - "$@" <<'PY'
+import json, os, re, sys
+prompt = open(os.environ['NAC_DATA_DIR'] + '/attachment-prompt').read()
+paths = re.findall(r'@(\.context/attachments/[0-9a-f-]{36}/attachment\.(?:png|jpg|gif|webp|txt))', prompt)
+images = [sys.argv[i+1] for i, arg in enumerate(sys.argv[:-1]) if arg == '--image']
+receipt = {'files': [os.path.isfile(p) for p in paths], 'images': len(images), 'image_files': all(os.path.isfile(p) for p in images), 'prompt': prompt}
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps(receipt)}}))
+PY
+    echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":291100},"model_context_window":828400},"rate_limits":{"primary":{"used_percent":10,"window_minutes":10080}}}}'
+    echo '{"type":"turn.completed","usage":{"input_tokens":4800,"output_tokens":320}}'
+    exit 0 ;;
  *'"subtype":"initialize"'*)
     exec python3 "$(dirname "$0")/fixture-model-api.py" claude ;;
 esac

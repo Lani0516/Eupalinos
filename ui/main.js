@@ -353,7 +353,7 @@ function composer() {
         if (trigger.isConnected) trigger.title = String(error);
       });
   }
-  if (focused && $("#prompt")) {
+  if (focused && $("#prompt") && $("#prompt") !== old) {
     $("#prompt").focus({ preventScroll: true });
     $("#prompt").setSelectionRange(...range);
   }
@@ -713,11 +713,13 @@ async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
       repoPref(id, "base", projectBase || S.settings.default_base),
     create: (values) =>
       call("root_add", { ...values, ...(attach ? { space } : {}) }),
-    async enter(result, repo, draft, options) {
+    async enter(result, repo, draft, options, clips = []) {
+      composerUI ||= await import("./composer.js");
       const returnTarget = document.activeElement;
       const prompt = draft?.trim(),
         key = "draft." + result.chat;
       if (prompt) setLocal(key, draft);
+      if (clips.length) composerUI.seedParts(result.chat, result.root, clips);
       const launch = (async () => {
         if (
           !result.naming &&
@@ -728,17 +730,25 @@ async function workspaceForm(repoId, { attachTo, startFrom = false } = {}) {
             kind: "setup",
           });
         }
-        if (prompt) {
+        if (prompt || clips.length) {
+          const readyClips = await composerUI.prepareParts(
+            result.chat,
+            result.root,
+          );
           await startTurn(
             {
               chat: result.chat,
-              prompt,
+              prompt: composerUI.promptText(draft, readyClips),
+              images: readyClips
+                .filter((c) => c.mime.startsWith("image/"))
+                .map((c) => c.path),
               ...options,
               plan: S.plan,
             },
             result.naming,
           );
           if (getLocal(key) === draft) localStorage.removeItem(key);
+          composerUI.clearParts(result.chat, readyClips);
         }
       })().then(
         () => null,
@@ -899,9 +909,8 @@ async function send(forceQueue = false) {
       L("Wait for the attachment to finish.", "請等候附件載入完成。"),
     );
   if (!text && !clips.length) return;
-  const prompt = [text, ...clips.map((c) => c.name + " — @" + c.path)]
-    .filter(Boolean)
-    .join("\n");
+  await composerUI.prepareParts(chat, root);
+  const prompt = composerUI.promptText(text, clips);
   if (preparingModel.has(chat)) return;
   preparingModel.add(chat);
   let options;
@@ -967,10 +976,7 @@ async function send(forceQueue = false) {
           .filter(Boolean)
           .join("\n"),
       );
-      localStorage.setItem(
-        "clips." + chat,
-        JSON.stringify([...clips, ...composerUI.parts(chat)]),
-      );
+      composerUI.restoreParts(chat, clips);
       composer();
     }
     throw e;
@@ -1440,16 +1446,7 @@ async function act(a, el) {
       );
     case "image-attach": {
       d.close();
-      const f = document.createElement("input");
-      f.type = "file";
-      f.multiple = true;
-      f.accept =
-        "image/png,image/jpeg,image/gif,image/webp,text/plain,.md,.txt";
-      f.onchange = () => {
-        for (const file of f.files)
-          composerUI.addFile(S, file, composer).catch(toast);
-      };
-      f.click();
+      composerUI.pickFiles(S.chat?.id);
       return;
     }
     case "remove-clip":
@@ -1457,6 +1454,13 @@ async function act(a, el) {
       composer();
       $("#prompt")?.focus();
       return;
+    case "preview-attachment": {
+      const { previewAttachment } = await import("./attachments.js");
+      return previewAttachment(
+        { path, name: el.dataset.name || path.split("/").pop() },
+        S.root.id,
+      );
+    }
     case "resume-queue":
       composerUI.resumeQueue(S.chat.id);
       return drainQueue(S.chat.id);
@@ -1905,12 +1909,17 @@ async function boot() {
       }
     }),
     listen("menu-action", ({ payload }) => {
+      if (payload === "edit-undo" || payload === "edit-redo") {
+        const editor =
+          document.activeElement?.closest(".prompt-editor")?.editor;
+        const command = payload === "edit-redo" ? "redo" : "undo";
+        if (editor) editor[command]();
+        else document.execCommand(command);
+        return;
+      }
       if (payload === "check-updates") return void checkUpdates();
       if (
-        ($("#project-picker").open ||
-          $("#dialog").open ||
-          $("#model-picker")?.open ||
-          $("#choice-menu")?.open) &&
+        document.querySelector("dialog[open]") &&
         !payload.startsWith("zoom-")
       )
         return;
@@ -1989,6 +1998,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (
+    document.querySelector(".attachment-preview[open]") ||
     $("#model-picker")?.open ||
     $("#choice-menu")?.open ||
     experience?.key(e) ||
@@ -2012,3 +2022,9 @@ document.addEventListener("keydown", (e) => {
     act(a).catch(toast);
   }
 });
+// Native HTML file drops must never navigate the entire WebView away from the app.
+for (const type of ["dragover", "drop"]) {
+  document.addEventListener(type, (e) => {
+    if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+  });
+}

@@ -269,10 +269,13 @@ export function mountModelPresets(root, state, update) {
     "[data-add-model],[data-preset-id]",
     ".preset-slot",
     () => root.closest(".pref-scroll"),
-    (item, target) => {
-      const index = Number(target.dataset.slot);
-      if (item.dataset.addModel) add(item.dataset.addModel, index);
-      else move(item.dataset.presetId, index);
+    (item, target, edge) => {
+      const index =
+        Number(target.dataset.slot) +
+        (edge === "after" && target.dataset.presetId ? 1 : 0);
+      if (item.dataset.addModel) return add(item.dataset.addModel, index);
+      const from = rows().findIndex((p) => p.id === item.dataset.presetId);
+      return move(item.dataset.presetId, index - (from < index ? 1 : 0));
     },
   );
   paintSlots();

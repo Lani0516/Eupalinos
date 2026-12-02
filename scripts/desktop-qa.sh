@@ -11,6 +11,9 @@ if [[ ${1:-} == --models ]]; then
     qa_name="NAC Models QA"
     qa_id="dev.nac.qa.models"
 fi
+if [[ ${1:-} == --ui ]]; then
+    touch "$qa_dir/qa-ui"
+fi
 mkdir -p "$qa_dir/workspace home"
 git init -q -b main "$qa_dir/fixture"
 git -C "$qa_dir/fixture" config user.name Fixture
@@ -123,6 +126,14 @@ launch(){
     python3 -c 'import json,sys;sys.exit(not json.load(open(sys.argv[1]))["ok"])' "$qa_dir/result.json"
 }
 launch
+if [[ -f "$qa_dir/qa-ui" ]]; then
+    quit_app
+    for shot in workspace-paste inline-composer model-drag ui-light ui-narrow attachment-preview; do cp "$qa_dir/$shot.png" ".context/$shot.png"; done
+    mv "$qa_dir/result.json" "$qa_dir/first-pass"
+    launch
+    quit_app
+    exit 0
+fi
 if [[ -f "$qa_dir/qa-models" ]]; then
     quit_app
     mv "$qa_dir/result.json" "$qa_dir/first-pass"

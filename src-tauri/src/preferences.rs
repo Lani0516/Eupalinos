@@ -161,6 +161,40 @@ pub fn dispatch(db: &Connection, _data: &Path, op: &str, v: &Value) -> Result<Va
             items.sort();
             Ok(json!(items))
         }
+        "attachment_preview" => {
+            use std::io::Read;
+            let root = db::root(db, arg(v, "root")?)?.canonicalize().map_err(err)?;
+            let path = arg(v, "path")?;
+            let parts: Vec<_> = path.split('/').collect();
+            if parts.len() != 4
+                || parts[..2] != [".context", "attachments"]
+                || uuid::Uuid::parse_str(parts[2]).is_err()
+            {
+                return Err("Invalid attachment path".into());
+            }
+            let mime = match parts[3] {
+                "attachment.png" => "image/png",
+                "attachment.jpg" => "image/jpeg",
+                "attachment.gif" => "image/gif",
+                "attachment.webp" => "image/webp",
+                "attachment.txt" => "text/plain",
+                _ => return Err("Unsupported attachment format".into()),
+            };
+            let file = root.join(path).canonicalize().map_err(err)?;
+            if !file.starts_with(root.join(".context/attachments")) {
+                return Err("Attachment leaves workspace".into());
+            }
+            let mut bytes = Vec::new();
+            fs::File::open(file)
+                .map_err(err)?
+                .take(8 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(err)?;
+            if bytes.len() > 8 * 1024 * 1024 {
+                return Err("Attachment exceeds 8 MiB".into());
+            }
+            Ok(json!({"bytes":STANDARD.encode(bytes),"mime":mime}))
+        }
         "attachment" => {
             let root = db::root(db, arg(v, "root")?)?.canonicalize().map_err(err)?;
             let raw = arg(v, "bytes")?;
@@ -215,6 +249,78 @@ pub fn dispatch(db: &Connection, _data: &Path, op: &str, v: &Value) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn attachment_previews_preserve_bytes_and_stay_inside_the_workspace() {
+        let tmp = tempfile::tempdir().unwrap();
+        db::init(tmp.path()).unwrap();
+        let db = db::open(tmp.path()).unwrap();
+        let worktree = tmp.path().join("worktree");
+        fs::create_dir(&worktree).unwrap();
+        db.execute(
+            "INSERT INTO repos(id,name,path) VALUES('p','p',?)",
+            [worktree.to_str().unwrap()],
+        )
+        .unwrap();
+        db.execute("INSERT INTO spaces(id,name) VALUES('s','s')", [])
+            .unwrap();
+        db.execute(
+            "INSERT INTO roots VALUES('r','s','p',?,'b','main')",
+            [worktree.to_str().unwrap()],
+        )
+        .unwrap();
+        let image = b"\x89PNG\r\n\x1a\nfixture image bytes";
+        let attached = dispatch(
+            &db,
+            tmp.path(),
+            "attachment",
+            &json!({"root":"r","bytes":STANDARD.encode(image),"kind":"image"}),
+        )
+        .unwrap();
+        let path = attached["path"].as_str().unwrap();
+        let preview = |path: &str| {
+            dispatch(
+                &db,
+                tmp.path(),
+                "attachment_preview",
+                &json!({"root":"r","path":path}),
+            )
+        };
+        let actual = preview(path).unwrap();
+        assert_eq!(actual["mime"], "image/png");
+        assert_eq!(
+            STANDARD.decode(actual["bytes"].as_str().unwrap()).unwrap(),
+            image
+        );
+        for invalid in [
+            "../workspace.sqlite3",
+            ".context/attachments/../attachment.png",
+            ".context/attachments/not-an-id/attachment.png",
+        ] {
+            assert!(preview(invalid).is_err());
+        }
+        let text = "圖片說明\n第二行";
+        let note = dispatch(
+            &db,
+            tmp.path(),
+            "attachment",
+            &json!({"root":"r","bytes":STANDARD.encode(text),"kind":"text"}),
+        )
+        .unwrap();
+        let read = preview(note["path"].as_str().unwrap()).unwrap();
+        assert_eq!(read["mime"], "text/plain");
+        assert_eq!(
+            STANDARD.decode(read["bytes"].as_str().unwrap()).unwrap(),
+            text.as_bytes()
+        );
+        let file = worktree.join(path);
+        fs::write(&file, vec![0; 8 * 1024 * 1024 + 1]).unwrap();
+        assert!(preview(path).unwrap_err().contains("8 MiB"));
+        fs::remove_file(&file).unwrap();
+        let outside = tmp.path().join("private.png");
+        fs::write(&outside, image).unwrap();
+        std::os::unix::fs::symlink(outside, file).unwrap();
+        assert!(preview(path).unwrap_err().contains("leaves workspace"));
+    }
     #[test]
     fn telemetry_keeps_unknown_values_and_updates_real_events() {
         let tmp = tempfile::tempdir().unwrap();

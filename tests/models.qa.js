@@ -399,10 +399,12 @@ window.qaModels = async ({
   await press(`#repo-picker [data-repository="${fixture.id}"]`);
   await until(() => !el(".base-trigger").disabled, "Load chosen repository");
   assert(
-    new FormData(draft.form).get("repo") === fixture.id &&
+    new FormData(draft.closest("form")).get("repo") === fixture.id &&
       draft.value === "Draft survives model clicks",
     "Workspace repo choice submits the selected ID and preserves the draft",
   );
+  draft.focus();
+  draft.setSelectionRange(6);
   await press("#dialog .model-control");
   await press('#model-picker [data-page="catalog"]');
   await press(`#model-picker [data-model="${astra}"]`);
@@ -410,8 +412,10 @@ window.qaModels = async ({
   assert(
     el("#dialog").open &&
       el("#dialog .model-control").textContent.includes("Astra") &&
-      draft.value === "Draft survives model clicks",
-    "Clicking a model above the workspace dialog changes the selection and preserves the draft",
+      draft.value === "Draft survives model clicks" &&
+      document.activeElement === draft &&
+      draft.selectionStart === 6,
+    "Clicking a model above the workspace dialog preserves the draft, focus and caret",
   );
   await press("#dialog .model-control");
   await press('#model-picker [data-page="efforts"]');

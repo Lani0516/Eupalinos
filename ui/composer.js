@@ -1,8 +1,16 @@
 import { $, esc, icon, button, call, toast } from "./common.js";
 import { modelCaption, optionsFor } from "./model-choice.js";
 import { L, t } from "./locale.js";
+import {
+  bindAttachmentInput,
+  createAttachments,
+  paintAttachments,
+} from "./attachments.js";
+import { mountPromptEditor, promptMarkup } from "./prompt-editor.js";
+import { usageStrip } from "./usage-strip.js";
+export { promptText } from "./prompt-editor.js";
 const totals = new Map(),
-  influx = new Map(),
+  controllers = new Map(),
   outbox = new Map();
 const files = (chat) => {
   try {
@@ -12,31 +20,53 @@ const files = (chat) => {
   }
 };
 const setFiles = (chat, v) =>
-  localStorage.setItem("clips." + chat, JSON.stringify(v));
-const number = (v) =>
-  v == null
-    ? "—"
-    : new Intl.NumberFormat("en", {
-        notation: "compact",
-        maximumFractionDigits: 1,
-      }).format(v);
+  localStorage.setItem(
+    "clips." + chat,
+    JSON.stringify(v.map(({ bytes, ...clip }) => clip)),
+  );
 export function parts(chat) {
-  return files(chat);
+  return [...(controllers.get(chat)?.clips || files(chat))];
 }
 export function clearParts(chat, sent) {
-  setFiles(
-    chat,
-    files(chat).filter((c) => !sent.some((p) => p.path === c.path)),
-  );
+  const controller = controllers.get(chat);
+  if (controller) controller.clear(sent);
+  else
+    setFiles(
+      chat,
+      files(chat).filter((c) => !sent.some((p) => p.path === c.path)),
+    );
+}
+export function restoreParts(chat, sent) {
+  const controller = controllers.get(chat);
+  if (controller) controller.restore(sent);
+  else setFiles(chat, [...sent, ...files(chat)]);
 }
 export function removePart(chat, path) {
-  setFiles(
-    chat,
-    files(chat).filter((c) => c.path !== path),
-  );
+  const controller = controllers.get(chat);
+  const clip = parts(chat).find((c) => c.path === path);
+  if (controller && clip) controller.remove(clip);
+  else
+    setFiles(
+      chat,
+      files(chat).filter((c) => c.path !== path),
+    );
 }
 export function busyFiles(chat) {
-  return !!influx.get(chat);
+  return !!controllers.get(chat)?.pending;
+}
+export function seedParts(chat, root, clips) {
+  const controller = createAttachments({
+    initial: clips,
+    root: () => root,
+    editor: () => null,
+    changed: (files) => setFiles(chat, files),
+  });
+  controllers.set(chat, controller);
+  setFiles(chat, clips);
+}
+export async function prepareParts(chat, root) {
+  await controllers.get(chat)?.store(root);
+  return parts(chat);
 }
 const armed = new Set();
 function pending(chat) {
@@ -88,145 +118,23 @@ export async function queryUsage(chat) {
   totals.set(chat, data);
   const slot = $("#chat-status");
   if (slot?.dataset.chat === chat) {
-    slot.innerHTML = strip(chat) || esc(slot.dataset.empty);
-    const ratio =
-      data.last?.context_max > 0
-        ? Math.min(
-            1,
-            Math.max(0, data.last.context_used / data.last.context_max),
-          )
-        : 0;
-    slot.parentElement.style.setProperty("--context-fill", ratio * 100 + "%");
+    slot.innerHTML = usageStrip(data) || esc(slot.dataset.empty);
+    updateRing(slot.parentElement, data);
   }
 }
-function strip(chat) {
-  const data = totals.get(chat);
-  const u = data?.total || {},
-    last = data?.last || {};
-  const fields = [];
-  if (last.context_used != null && last.context_max > 0)
-    fields.push([
-      L("Context", "上下文"),
-      number(last.context_used) +
-        " / " +
-        number(last.context_max) +
-        " · " +
-        Math.round((100 * last.context_used) / last.context_max) +
-        "%",
-      number(last.context_used) + " / " + number(last.context_max),
-    ]);
-  if (u.input != null || u.output != null || u.cost != null) {
-    const usage = [];
-    if (u.input != null || u.output != null)
-      usage.push(
-        L("Tokens", "Token") + " " + number((u.input || 0) + (u.output || 0)),
-      );
-    if (u.cost != null) usage.push("US$" + Number(u.cost).toFixed(2));
-    fields.push([
-      t("Usage"),
-      usage.join(" · "),
-      L("Reported usage for this chat", "此聊天已回報的用量"),
-    ]);
-  }
-  if (last.limit_used != null)
-    fields.push([
-      L("Limits", "額度"),
-      Math.round(last.limit_used) + "%",
-      L("Reported account quota used", "已回報的帳號額度使用率"),
-    ]);
-  if (last.auth)
-    fields.push([
-      L("Auth", "認證"),
-      last.auth,
-      L("Authentication reported by the CLI", "CLI 回報的認證方式"),
-      "agent-options",
-    ]);
-  return fields
-    .map(
-      ([label, value, hint, action]) =>
-        `<button data-action="${action || "usage-page"}" title="${esc(hint)}"><small>${label}</small><b>${esc(value)}</b></button>`,
-    )
-    .join("");
+function updateRing(element, data) {
+  const last = data?.last;
+  const ratio =
+    last?.context_max > 0 && Number.isFinite(last.context_used)
+      ? Math.min(1, Math.max(0, last.context_used / last.context_max))
+      : 0;
+  element.style.setProperty("--context-fill", ratio * 100 + "%");
 }
-function thumbnail(file) {
-  if (!file.type.startsWith("image/")) return Promise.resolve("");
-  return new Promise((resolve) => {
-    const i = new Image(),
-      url = URL.createObjectURL(file);
-    i.onload = () => {
-      try {
-        const scale = Math.min(1, 160 / i.width, 100 / i.height);
-        const c = document.createElement("canvas");
-        c.width = Math.max(1, Math.round(i.width * scale));
-        c.height = Math.max(1, Math.round(i.height * scale));
-        c.getContext("2d").drawImage(i, 0, 0, c.width, c.height);
-        resolve(c.toDataURL("image/jpeg", 0.7));
-      } catch {
-        resolve("");
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    };
-    i.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve("");
-    };
-    i.src = url;
-  });
+export async function addFile(s, file) {
+  return controllers.get(s.chat?.id)?.add([file]);
 }
-export async function addFile(s, file, refresh) {
-  if (!s.chat || !s.root) return;
-  const chat = s.chat.id,
-    root = s.root.id;
-  if (file.size > 8 * 1024 * 1024)
-    throw Error(L("Attachments can be up to 8 MiB.", "附件上限為 8 MiB。"));
-  if (files(chat).length + (influx.get(chat) || 0) >= 8)
-    throw Error(
-      L(
-        "Attach up to eight files per message.",
-        "每則訊息最多可附加八個檔案。",
-      ),
-    );
-  influx.set(chat, (influx.get(chat) || 0) + 1);
-  const sendButton = $("#composer .send");
-  if (sendButton) sendButton.disabled = true;
-  try {
-    const [data, thumb] = await Promise.all([
-      new Promise((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result).split(",")[1]);
-        r.onerror = () => reject(r.error);
-        r.readAsDataURL(file);
-      }),
-      thumbnail(file),
-    ]);
-    const res = await call("attachment", {
-      root,
-      bytes: data,
-      kind: file.type.startsWith("image/") ? "image" : "text",
-    });
-    setFiles(chat, [
-      ...files(chat),
-      { ...res, name: file.name || L("Pasted image", "貼上的圖片"), thumb },
-    ]);
-  } finally {
-    influx.set(chat, influx.get(chat) - 1);
-    if (s.chat?.id === chat) {
-      refresh();
-      $("#prompt")?.focus();
-    }
-  }
-}
-const visibleClips = 3;
-function attachmentList(chat, clips, expanded) {
-  if (!clips.length) return "";
-  const chips = clips
-    .map(
-      (c) =>
-        `<span class="chip" role="listitem">${c.thumb ? `<img alt="" src="${esc(c.thumb)}">` : icon("File", 14)}<span class="chip-name" title="${esc(c.name)}">${esc(c.name)}</span>${button("remove-clip", "X", L("Remove ", "移除附件 ") + c.name, `data-path="${esc(c.path)}"`)}</span>`,
-    )
-    .join("");
-  return `<div class="attachments" data-chat="${esc(chat)}"><div class="chips" id="draft-attachments" role="list" aria-label="${L("Attachments", "附件")}">${chips}</div>${clips.length > visibleClips ? `<button type="button" class="more-attachments" aria-controls="draft-attachments" aria-expanded="${expanded}"></button>` : ""}</div>`;
+export function pickFiles(chat) {
+  controllers.get(chat)?.pick();
 }
 export function drawComposer(s, act, refresh, provider) {
   const el = $("#composer"),
@@ -237,84 +145,108 @@ export function drawComposer(s, act, refresh, provider) {
     s.screen !== "chat" ||
     s.space?.archived
   ) {
-    el.innerHTML = "";
+    el.replaceChildren();
     el.hidden = true;
     return;
   }
   el.hidden = false;
   const running = s.active.includes(chat),
-    clips = files(chat),
-    queued = queueCount(chat),
-    choice = {
-      provider: s.chat.provider,
-      ...optionsFor(s.settings, s.chat.provider, s.chat),
-    };
-  const attachments = el.querySelector(".attachments");
-  const expanded =
-    attachments?.dataset.chat === chat &&
-    attachments
-      .querySelector(".more-attachments")
-      ?.getAttribute("aria-expanded") === "true";
-  const sendKey = s.settings.send_key === "command" ? "⌘ ↵" : "↵";
+    queued = queueCount(chat);
+  const choice = {
+    provider: s.chat.provider,
+    ...optionsFor(s.settings, s.chat.provider, s.chat),
+  };
   const usageOpen = s.settings.usage_strip !== "off";
   const usageLabel = usageOpen
     ? L("Hide context usage", "隱藏上下文用量")
     : L("Show context usage", "顯示上下文用量");
-  const noUsage =
+  const placeholder = running
+    ? L("Add a follow up", "追加訊息⋯")
+    : L("Message " + provider + "…", "傳訊息給 " + provider + "⋯");
+  let p = el.querySelector("#prompt");
+  const draft = localStorage.getItem("draft." + chat) || "";
+  if (!p || el.dataset.chat !== chat || !controllers.has(chat)) {
+    el.dataset.chat = chat;
+    el.innerHTML = `<div class="status-strip" id="chat-status" data-chat="${chat}"></div><div class="composer-box">${promptMarkup({ id: "prompt", placeholder, label: t("Message") })}<div class="attachments"></div><div class="queue-status" hidden></div><div class="compose-foot"></div></div>`;
+    p = el.querySelector("#prompt");
+    const root = s.root.id;
+    const controller =
+      controllers.get(chat) || createAttachments({ initial: files(chat) });
+    controller.connect({
+      root: () => root,
+      editor: () => p.editor,
+      changed: (clips) => setFiles(chat, clips),
+      refresh() {
+        if (p.isConnected && s.chat?.id === chat) {
+          paintAttachments(el.querySelector(".attachments"), controller);
+          p.editor?.update(controller.clips);
+          p.ready?.();
+        }
+      },
+    });
+    controllers.set(chat, controller);
+    mountPromptEditor(p, {
+      value: draft,
+      clips: controller.clips,
+      change(value, active) {
+        localStorage.setItem("draft." + chat, value);
+        controller.reconcile(active);
+        p.ready?.();
+      },
+      preview: (clip) => controller.preview(clip),
+    });
+    bindAttachmentInput(
+      p,
+      el.querySelector(".composer-box"),
+      controller,
+      () => s.settings.long_paste !== "off",
+    );
+  } else if (p.value !== draft && !p.editor.composing) {
+    p.value = draft;
+  }
+  const controller = controllers.get(chat),
+    box = el.querySelector(".composer-box");
+  p.dataset.placeholder = placeholder;
+  if (p.value.trim() === s.namingPrompts.get(chat)?.prompt) p.value = "";
+  box.dataset.ultra = String(choice.effort === "ultra");
+  const slot = el.querySelector("#chat-status");
+  slot.hidden = !usageOpen;
+  slot.dataset.empty =
     s.settings.usage_strip === "on"
       ? L("Waiting for CLI usage…", "等待 CLI 回報用量⋯")
       : "";
-  el.innerHTML = `<div class="status-strip" id="chat-status" data-chat="${chat}" data-empty="${esc(noUsage)}" ${usageOpen ? "" : "hidden"}>${strip(chat) || esc(noUsage)}</div><div class="composer-box" data-ultra="${choice.effort === "ultra"}"><textarea id="prompt" aria-label="${t("Message")}" placeholder="${running ? L("Add a follow up", "追加訊息⋯") : L("Message " + provider + "…", "傳訊息給 " + provider + "⋯")}"></textarea>
- ${attachmentList(chat, clips, expanded)}
- ${queued ? `<div class="queue-status">${L(queued + " queued", queued + " 則待送訊息")} ${!running ? '<button data-action="resume-queue">' + L("Resume", "繼續傳送") + "</button>" : ""} · <button data-action="clear-queue">${t("Cancel")}</button></div>` : ""}
- <div class="compose-foot"><button class="text-button model-control" data-action="agent-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Model options", "模型選項")}">${modelCaption(choice)}</button><button class="text-button" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}${t(s.plan ? "Plan" : "Code")}</button><span class="spacer"></span><button type="button" class="icon-button" data-action="toggle-usage" aria-controls="chat-status" aria-expanded="${usageOpen}" title="${usageLabel}" aria-label="${usageLabel}"><i class="context-ring" aria-hidden="true"></i></button>${button("attach-menu", "Plus", t("Add attachment"), 'aria-haspopup="menu" aria-expanded="false"')}<button class="send" data-action="send" ${running ? 'data-queue="1"' : ""} aria-label="${running ? L("Append message", "追加訊息") : t("Send message")}" title="${running ? L("Append after this turn", "在目前回合後追加") : t("Send") + " (" + sendKey + ")"}">${icon("ArrowUp", 16)}</button>${running ? `<button class="send stop-turn" type="button" data-action="stop" title="${t("Stop")}" aria-label="${t("Stop")}">${icon("Square", 12)}</button>` : ""}</div></div>`;
-  const p = $("#prompt");
-  const more = el.querySelector(".more-attachments");
-  if (more) {
-    const extra = clips.length - visibleClips;
-    function showAll(open) {
-      el.querySelectorAll(".chip").forEach((c, i) => {
-        c.hidden = i >= visibleClips && !open;
-      });
-      more.setAttribute("aria-expanded", open);
-      more.textContent = open
-        ? L("Show less", "收合附件")
-        : L("Show " + extra + " more", "另有 " + extra + " 個附件");
-    }
-    showAll(expanded);
-    more.onclick = () => showAll(more.getAttribute("aria-expanded") !== "true");
-  }
-  p.value = localStorage.getItem("draft." + chat) || "";
-  if (p.value.trim() === s.namingPrompts.get(chat)?.prompt) p.value = "";
-  const box = el.querySelector(".composer-box");
-  const grow = () => {
-    p.style.height = "auto";
-    p.style.height = Math.min(190, Math.max(76, p.scrollHeight)) + "px";
-  };
+  slot.innerHTML = usageStrip(totals.get(chat)) || esc(slot.dataset.empty);
+  updateRing(el, totals.get(chat));
+  const queue = el.querySelector(".queue-status");
+  queue.hidden = !queued;
+  queue.innerHTML = queued
+    ? `${icon("ListEnd", 14)}<span>${L(queued + " queued", queued + " 則待送訊息")}</span>${!running ? '<button data-action="resume-queue">' + L("Resume", "繼續傳送") + "</button>" : ""}<button data-action="clear-queue">${t("Cancel")}</button>`
+    : "";
+  const sendKey = s.settings.send_key === "command" ? "⌘ ↵" : "↵";
+  el.querySelector(".compose-foot").innerHTML =
+    `<button type="button" class="text-button model-control" data-action="agent-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Model options", "模型選項")}">${modelCaption(choice)}</button><button type="button" class="text-button plan-control" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}<span>${t(s.plan ? "Plan" : "Code")}</span></button><span class="spacer"></span><span class="compose-shortcut" aria-hidden="true">${sendKey}</span><button type="button" class="icon-button" data-action="toggle-usage" aria-controls="chat-status" aria-expanded="${usageOpen}" title="${usageLabel}" aria-label="${usageLabel}"><i class="context-ring" aria-hidden="true"></i></button>${button("attach-menu", "Plus", t("Add attachment"), 'aria-haspopup="menu" aria-expanded="false"')}<button type="button" class="send" data-action="send" ${running ? 'data-queue="1"' : ""} aria-label="${running ? L("Append message", "追加訊息") : t("Send message")}" title="${running ? L("Append after this turn", "在目前回合後追加") : t("Send") + " (" + sendKey + ")"}">${icon("ArrowUp", 16)}</button>${running ? `<button class="send stop-turn" type="button" data-action="stop" title="${t("Stop")}" aria-label="${t("Stop")}">${icon("Square", 12)}</button>` : ""}`;
   const sendButton = box.querySelector('[data-action="send"]');
-  const ready = () => {
-    sendButton.disabled = busyFiles(chat) || (!p.value.trim() && !clips.length);
+  p.ready = () => {
+    const clips = controller.clips;
+    sendButton.disabled =
+      controller.pending || (!p.value.trim() && !clips.length);
     sendButton.hidden = running && !p.value.trim() && !clips.length;
   };
-  ready();
-  p.oninput = () => {
-    ready();
-    localStorage.setItem("draft." + chat, p.value);
-    grow();
-  };
+  p.ready();
+  paintAttachments(el.querySelector(".attachments"), controller);
   p.onfocus = () => {
     box.dataset.editing = "true";
   };
   p.onblur = () => {
     delete box.dataset.editing;
   };
-  grow();
   p.onkeydown = (e) => {
     if (
       e.key !== "Enter" ||
       e.shiftKey ||
       e.altKey ||
       e.isComposing ||
+      p.editor.composing ||
       e.keyCode === 229
     )
       return;
@@ -327,35 +259,5 @@ export function drawComposer(s, act, refresh, provider) {
         ? { dataset: { queue: "1" } }
         : undefined,
     ).catch(toast);
-  };
-  const handle = (f) => addFile(s, f, refresh).catch(toast);
-  p.onpaste = (e) => {
-    const data = e.clipboardData;
-    if (!data) return;
-    const image = [...data.files].find((f) => f.type.startsWith("image/"));
-    if (image) {
-      e.preventDefault();
-      handle(image);
-      return;
-    }
-    const text = data.getData("text/plain");
-    if (s.settings.long_paste !== "off" && [...text].length > 5000) {
-      e.preventDefault();
-      handle(
-        new File([text], L("Pasted text.txt", "貼上的文字.txt"), {
-          type: "text/plain",
-        }),
-      );
-    }
-  };
-
-  box.ondragover = (e) => {
-    if (e.dataTransfer.types.includes("Files")) e.preventDefault();
-  };
-  box.ondrop = (e) => {
-    if (e.dataTransfer.files.length) {
-      e.preventDefault();
-      for (const f of e.dataTransfer.files) handle(f);
-    }
   };
 }

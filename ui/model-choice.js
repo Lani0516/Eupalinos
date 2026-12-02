@@ -126,7 +126,7 @@ export function bindModelField(form, initial, state, manage, rootId) {
           form.elements.provider.value = next.provider;
           paintModelChoice(trigger, next);
         },
-        returnFocus: () => form.elements.draft || trigger,
+        returnFocus: () => form.querySelector('[name="draft"]') || trigger,
       });
     } catch (e) {
       toast(e);

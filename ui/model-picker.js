@@ -113,7 +113,11 @@ export function openModelPicker({
     lastAnchor.removeAttribute("aria-controls");
     panel.close();
     panel.remove();
-    if (restore) (returnFocus?.() || anchor())?.focus({ preventScroll: true });
+    if (restore) {
+      const target = returnFocus?.() || anchor();
+      if (target?.editor) target.editor.focus();
+      else target?.focus({ preventScroll: true });
+    }
   }
   let pressed = false,
     refreshPending = false;
@@ -390,18 +394,16 @@ export function openModelPicker({
     "[data-preset]",
     "[data-preset]",
     () => panel.querySelector(".model-results"),
-    (item, target) => {
-      updatePresets(state, (all) =>
-        movePreset(
-          all,
-          item.dataset.preset,
-          all.findIndex((p) => p.id === target.dataset.preset),
-        ),
-      )
-        .then(() => {
-          if (panel.open) results();
-        })
-        .catch(toast);
+    (item, target, edge) => {
+      return updatePresets(state, (all) => {
+        const from = all.findIndex((p) => p.id === item.dataset.preset);
+        const to =
+          all.findIndex((p) => p.id === target.dataset.preset) +
+          (edge === "after" ? 1 : 0);
+        movePreset(all, item.dataset.preset, to - (from < to ? 1 : 0));
+      }).then(() => {
+        if (panel.open) results();
+      });
     },
   );
   panel.onclick = (e) => {

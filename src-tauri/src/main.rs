@@ -103,6 +103,11 @@ async fn dispatch(
                     .eval(include_str!("../../tests/models.qa.js"))
                     .map_err(err)?;
             }
+            if dir.join("qa-ui").is_file() {
+                window
+                    .eval(include_str!("../../tests/ui.qa.js"))
+                    .map_err(err)?;
+            }
             window
                 .eval(include_str!("../../tests/desktop.qa.js"))
                 .map_err(err)?;
@@ -160,7 +165,7 @@ async fn dispatch(
             | "disk_settings"
             | "artifacts"
             | "artifact_open"
-            | "attachment" => preferences::dispatch(&db, &dir, &op, &data),
+            | "attachment" | "attachment_preview" => preferences::dispatch(&db, &dir, &op, &data),
             "send" => agent::start(app.clone(),dir,jobs,&data,|db,root| {
                 let setup:String=db.query_row("SELECT repos.setup FROM roots JOIN repos ON repos.id=roots.repo WHERE roots.id=?",[root],|r|r.get(0)).map_err(db::err)?;
                 if setup.trim().is_empty(){Ok(None)}else{terms.new_terminal(&app,db,&sockets,&json!({"kind":"setup","root":root})).map(Some)}

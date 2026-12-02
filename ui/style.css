@@ -828,7 +828,7 @@ kbd,
   border-radius: 8px;
   box-shadow: 0 1px 4px var(--shadow);
 }
-.composer-box textarea {
+.composer-box :is(textarea, .prompt-editor) {
   display: block;
   background: none;
   border: none;
@@ -842,7 +842,10 @@ kbd,
   font-size: 13px;
   line-height: 1.5;
 }
-.composer-box textarea:focus-visible {
+.composer-box .prompt-editor {
+  height: auto;
+}
+.composer-box :is(textarea, .prompt-editor):focus-visible {
   outline: none;
 }
 .compose-foot {

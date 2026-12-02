@@ -45,8 +45,20 @@ pub fn install(app: &AppHandle, chinese: bool) -> tauri::Result<()> {
         l("Edit", "編輯"),
         true,
         &[
-            &PredefinedMenuItem::undo(app, Some(l("Undo", "還原")))?,
-            &PredefinedMenuItem::redo(app, Some(l("Redo", "重做")))?,
+            &MenuItem::with_id(
+                app,
+                "edit-undo",
+                l("Undo", "還原"),
+                true,
+                Some("CmdOrCtrl+Z"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "edit-redo",
+                l("Redo", "重做"),
+                true,
+                Some("CmdOrCtrl+Shift+Z"),
+            )?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::cut(app, Some(l("Cut", "剪下")))?,
             &PredefinedMenuItem::copy(app, Some(l("Copy", "拷貝")))?,

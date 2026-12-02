@@ -12,6 +12,7 @@
     "windows": [{
       "label": "main", "title": "Eupalinos", "width": 1360, "height": 840,
       "minWidth": 880, "minHeight": 560, "titleBarStyle": "Overlay", "hiddenTitle": true,
+      "dragDropEnabled": false,
       "trafficLightPosition": { "x": 14, "y": 24 }
     }],
     "security": {
