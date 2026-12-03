@@ -53,20 +53,46 @@ export function syncHint(local) {
       )
     : L("Close workspace", "關閉工作區");
 }
+// Background status updates should leave focused toolbar controls mounted.
+const toolbarMarkup = new Map();
+function drawToolbar(selector, html) {
+  if (toolbarMarkup.get(selector) === html) return;
+  const bar = $(selector);
+  const focused =
+    bar.contains(document.activeElement) &&
+    document.activeElement.dataset.action;
+  bar.innerHTML = html;
+  toolbarMarkup.set(selector, html);
+  if (focused)
+    bar
+      .querySelector(`[data-action="${CSS.escape(focused)}"]`)
+      ?.focus({ preventScroll: true });
+}
 export function drawSidebar(s, back, forward, saveOrder) {
-  $("#chrome").innerHTML =
+  drawToolbar(
+    "#chrome",
     button(
       "left",
       "PanelLeft",
       t("Toggle sidebar"),
       'aria-controls="sidebar" aria-expanded="true"',
     ) +
-    `<span>${button("back", "ArrowLeft", L("Go back", "上一步"), back ? "" : "disabled")}${button("forward", "ArrowRight", L("Go forward", "下一步"), forward ? "" : "disabled")}</span>`;
-  $("#brand").innerHTML =
-    `<button class="machine" data-action="machine" aria-haspopup="menu" aria-expanded="false">${portrait(identity().profile?.avatar, machineName(), "Monitor")}<b>${esc(machineName())}</b>${icon("ChevronDown", 13)}</button><span class="machine-tools">${button("search", "Search", t("Search"))}</span>`;
-  $("#nav").innerHTML =
-    row("home", "House", t("Home")) +
-    row("create", "Plus", t("New workspace"), "<kbd>⌘N</kbd>");
+      `<span>${button("back", "ArrowLeft", L("Go back", "上一步"), back ? "" : "disabled")}${button("forward", "ArrowRight", L("Go forward", "下一步"), forward ? "" : "disabled")}</span>`,
+  );
+  drawToolbar(
+    "#brand",
+    `<button class="machine" data-action="machine" aria-haspopup="menu" aria-expanded="false">${portrait(identity().profile?.avatar, machineName(), "Monitor")}<b>${esc(machineName())}</b>${icon("ChevronDown", 13)}</button><button type="button" data-action="search" class="sidebar-search" aria-haspopup="dialog" aria-keyshortcuts="Meta+K">${icon("Search", 15)}<span>${t("Search")}</span><kbd>⌘ K</kbd></button>`,
+  );
+  drawToolbar(
+    "#nav",
+    row(
+      "home",
+      "House",
+      t("Home"),
+      "",
+      s.screen === "home" && !s.archive ? 'aria-current="page"' : "",
+    ) + row("create", "Plus", t("New workspace"), "<kbd>⌘N</kbd>"),
+  );
   let order = [];
   try {
     order = JSON.parse(s.settings.space_order || "[]");
@@ -85,7 +111,7 @@ export function drawSidebar(s, back, forward, saveOrder) {
     );
     const selected =
       s.space?.id === w.id && (!checkout || s.root?.id === checkout.id);
-    const open = `<button type="button" class="space-row ${selected ? "selected" : ""}" data-action="space" data-id="${esc(w.id)}" data-root="${esc(checkout?.id)}" aria-haspopup="menu" draggable="${s.settings.manual_order === "on"}" title="${esc(w.name)}"><i class="space-dots ${live ? "working" : ""}"></i><span>${esc(w.name)}</span></button>`;
+    const open = `<button type="button" class="space-row ${selected ? "selected" : ""}" data-action="space" data-id="${esc(w.id)}" data-root="${esc(checkout?.id)}" ${selected ? 'aria-current="page"' : ""} draggable="${s.settings.manual_order === "on"}" title="${esc(w.name)}"><i class="space-dots ${live ? "working" : ""}"></i><span>${esc(w.name)}</span></button>`;
     const local = s.syncSignals[w.id] === true,
       hint = syncHint(local);
     const close = s.roots.some((r) => r.space === w.id && r.kind === "local")
@@ -205,6 +231,8 @@ export function drawSidebar(s, back, forward, saveOrder) {
     dragId = null;
     saveOrder(JSON.stringify(remaining));
   };
-  $("#sidefoot").innerHTML =
-    `<span class="device-loc">${s.root?.kind === "ssh" ? "SSH · " + esc(s.root.host) : t("Local")}</span>${button("archive", "Archive", t("Archive"))}${button("help", "CircleHelp", t("Help & shortcuts"))}${button("usage-page", "Activity", t("Usage"))}${button("preferences", "Settings2", t("Settings"))}`;
+  drawToolbar(
+    "#sidefoot",
+    `<span class="device-loc" title="${esc(s.root?.host || t("Local"))}">${s.root?.kind === "ssh" ? "SSH · " + esc(s.root.host) : t("Local")}</span>${button("archive", "Archive", t("Archive"), s.screen === "home" && s.archive ? 'aria-current="page"' : "")}${button("help", "CircleHelp", t("Help & shortcuts"))}${button("usage-page", "Activity", t("Usage"))}${button("preferences", "Settings2", t("Settings"))}`,
+  );
 }

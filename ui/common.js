@@ -15,6 +15,8 @@ import {
   ImagePlus,
   Github,
   BarChart3,
+  Coins,
+  ArrowUpRight,
   CheckCheck,
   BookMarked,
   Languages,
@@ -29,6 +31,7 @@ import {
   ArrowRight,
   ArrowUp,
   BookOpen,
+  Blocks,
   Check,
   ChevronDown,
   ChevronRight,
@@ -38,7 +41,6 @@ import {
   CircleAlert,
   Clock3,
   CircleHelp,
-  CodeXml,
   Command,
   Copy,
   CornerDownLeft,
@@ -106,6 +108,8 @@ const icons = {
   ImagePlus,
   Github,
   BarChart3,
+  Coins,
+  ArrowUpRight,
   CheckCheck,
   BookMarked,
   Languages,
@@ -120,6 +124,7 @@ const icons = {
   ArrowRight,
   ArrowUp,
   BookOpen,
+  Blocks,
   Check,
   ChevronDown,
   ChevronRight,
@@ -129,7 +134,6 @@ const icons = {
   CircleAlert,
   Clock3,
   CircleHelp,
-  CodeXml,
   Command,
   Copy,
   CornerDownLeft,
@@ -228,16 +232,6 @@ export function button(action, glyph, label, attrs = "") {
 }
 export function row(action, glyph, label, end = "", attrs = "") {
   return `<button type="button" class="menu-row" data-action="${action}" ${attrs}>${icon(glyph)}<span>${esc(["space", "create", "pick-path", "switch-root", "commit-file", "commit-files", "github-open", "artifact-open"].includes(action) && attrs ? label : t(label))}</span>${end}</button>`;
-}
-export function timeAgo(ts) {
-  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - ts) / 60));
-  return minutes < 1
-    ? "now"
-    : minutes < 60
-      ? `${minutes}m`
-      : minutes < 1440
-        ? `${Math.floor(minutes / 60)}h`
-        : `${Math.floor(minutes / 1440)}d`;
 }
 export function toast(msg) {
   const notice = $("#toast");

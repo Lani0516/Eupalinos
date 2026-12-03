@@ -2,24 +2,45 @@
 # A deterministic Codex JSONL peer for desktop tests; no model or account needed.
 set -eu
 if [ "${1:-}" = "app-server" ]; then exec python3 "$(dirname "$0")/fixture-model-api.py" codex; fi
+if [ "${1:-}" = "-p" ] && [ "${2:-}" = "--input-format" ]; then exec python3 "$(dirname "$0")/fixture-model-api.py" claude; fi
 prompt=$(cat)
 case "$prompt" in
+  "Workspace review 1
+Workspace review 2"*)
+    # Cross the 80-message history boundary inside one disposable turn.
+    python3 - <<'PYTHON'
+import json
+for i in range(82):
+    print(json.dumps({"type":"item.completed","item":{"type":"command_execution","id":f"review-{i}","command":"git status --short","exit_code":0}}))
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"Workspace review complete."}}))
+print(json.dumps({"type":"turn.completed"}))
+PYTHON
+    exit 0 ;;
   "Verify inline attachments"*)
     echo '{"type":"thread.started","thread_id":"11111111-1111-4111-8111-111111111111"}'
     printf '%s' "$prompt" > "$NAC_DATA_DIR/attachment-prompt"
     python3 - "$@" <<'PY'
-import json, os, re, sys
+import json, os, re, sqlite3, sys
+from pathlib import Path
 prompt = open(os.environ['NAC_DATA_DIR'] + '/attachment-prompt').read()
 paths = re.findall(r'@(\.context/attachments/[0-9a-f-]{36}/attachment\.(?:png|jpg|gif|webp|txt))', prompt)
 images = [sys.argv[i+1] for i, arg in enumerate(sys.argv[:-1]) if arg == '--image']
 receipt = {'files': [os.path.isfile(p) for p in paths], 'images': len(images), 'image_files': all(os.path.isfile(p) for p in images), 'prompt': prompt}
 print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps(receipt)}}))
+# Real Codex exec writes token_count to its rollout, not the JSON stdout stream.
+home = Path(os.environ['NAC_DATA_DIR']) / 'codex-home'
+session = '11111111-1111-4111-8111-111111111111'
+day = home / 'sessions/2026/12/03'
+day.mkdir(parents=True, exist_ok=True)
+rollout = day / f'rollout-2026-12-03T12-00-00-{session}.jsonl'
+packet = {'type':'event_msg','payload':{'type':'token_count','info':{'last_token_usage':{'total_tokens':291100},'model_context_window':828400},'rate_limits':{'primary':{'used_percent':10,'window_minutes':300}}}}
+rollout.write_text(json.dumps(packet) + '\n')
+with sqlite3.connect(home / 'state_5.sqlite') as index:
+    index.execute('CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, cwd TEXT, rollout_path TEXT)')
+    index.execute('INSERT OR REPLACE INTO threads VALUES(?,?,?)', (session, os.getcwd(), str(rollout)))
 PY
-    echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":291100},"model_context_window":828400},"rate_limits":{"primary":{"used_percent":10,"window_minutes":10080}}}}'
     echo '{"type":"turn.completed","usage":{"input_tokens":4800,"output_tokens":320}}'
     exit 0 ;;
- *'"subtype":"initialize"'*)
-    exec python3 "$(dirname "$0")/fixture-model-api.py" claude ;;
 esac
 session=""
 previous=""

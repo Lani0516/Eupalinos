@@ -29,6 +29,9 @@ export function inspectorTabs(s) {
     ["changes", "Changes"],
   ];
   if (!remote) tabs.push(["checks", "Checks"]);
+  const focusedPanel =
+    panels.contains(document.activeElement) &&
+    document.activeElement.dataset.id;
   panels.innerHTML = tabs
     .map(([id, label]) => {
       const path =
@@ -37,9 +40,13 @@ export function inspectorTabs(s) {
         !remote && id === "changes" && s.changes?.items.length
           ? `<small>${s.changes.items.length}</small>`
           : "";
-      return `<button class="pane-tab ${s.panel === id ? "on" : ""}" data-action="panel" data-id="${id}"${path}>${t(label)}${count}</button>`;
+      return `<button class="pane-tab ${s.panel === id ? "on" : ""}" data-action="panel" data-id="${id}" aria-pressed="${s.panel === id}"${path}>${t(label)}${count}</button>`;
     })
     .join("");
+  if (focusedPanel && !panels.hidden)
+    panels
+      .querySelector(`[data-id="${CSS.escape(focusedPanel)}"]`)
+      ?.focus({ preventScroll: true });
   const hint = t(remote ? "Filter expanded folders…" : "Find file…");
   const input = $("#file-filter");
   input.hidden = !searching;

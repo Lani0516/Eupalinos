@@ -1,4 +1,5 @@
 //! Model metadata comes from the selected CLI and account. Discovery never sends a user turn.
+pub(crate) mod account;
 mod discovery;
 use crate::{
     agent,
@@ -291,6 +292,30 @@ fn claude_models(init: &Value, selected: Option<&str>) -> Vec<Model> {
     models
 }
 
+fn metadata_command(
+    db: &Connection,
+    dir: &Path,
+    provider: &str,
+    root: Option<&str>,
+) -> Result<(Command, std::path::PathBuf)> {
+    // The QA app can discover Claude fixture capabilities while chat execution remains Codex-only.
+    #[cfg(feature = "desktop-qa")]
+    let exe = if provider == "claude" {
+        dir.join("fixture-agent")
+    } else {
+        agent::executable(db, provider)?
+    };
+    #[cfg(not(feature = "desktop-qa"))]
+    let exe = agent::executable(db, provider)?;
+    let mut cmd = Command::new(exe);
+    if let Some(root) = root {
+        cmd.envs(crate::db::workspace_environment(db, root)?);
+        Ok((cmd, crate::db::root(db, root)?))
+    } else {
+        Ok((cmd, dir.to_path_buf()))
+    }
+}
+
 fn read_catalog(
     db: &Connection,
     dir: &Path,
@@ -305,22 +330,8 @@ fn read_catalog(
     if !matches!(provider, "codex" | "claude") {
         return Ok(vec![]);
     }
-    // The QA app can discover Claude fixture capabilities while chat execution remains Codex-only.
-    #[cfg(feature = "desktop-qa")]
-    let exe = if provider == "claude" {
-        dir.join("fixture-agent")
-    } else {
-        agent::executable(db, provider)?
-    };
-    #[cfg(not(feature = "desktop-qa"))]
-    let exe = agent::executable(db, provider)?;
-    let mut cmd = Command::new(exe);
-    if let Some(root) = root {
-        cmd.envs(crate::db::workspace_environment(db, root)?);
-        discovery::discover(provider, cmd, &crate::db::root(db, root)?, selected, false)
-    } else {
-        discovery::discover(provider, cmd, dir, selected, false)
-    }
+    let (cmd, cwd) = metadata_command(db, dir, provider, root)?;
+    discovery::discover(provider, cmd, &cwd, selected, false)
 }
 
 pub fn catalog(

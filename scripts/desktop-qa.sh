@@ -107,7 +107,7 @@ quit_app(){
 trap cleanup EXIT
 launch(){
     # WKWebView needs a foreground window for animation frames and keyboard focus.
-    open -n -W --env NAC_DATA_DIR="$qa_dir" --stdout "$qa_dir/stdout.log" --stderr "$qa_dir/stderr.log" "$qa_app" &
+    open -n -W --env NAC_DATA_DIR="$qa_dir" --env CODEX_HOME="$qa_dir/codex-home" --env CODEX_SQLITE_HOME="$qa_dir/codex-home" --stdout "$qa_dir/stdout.log" --stderr "$qa_dir/stderr.log" "$qa_app" &
     qa_pid=$!
     local step="" last="" idle=0
     for ((i=0;i<2400;i++)); do
@@ -128,7 +128,7 @@ launch(){
 launch
 if [[ -f "$qa_dir/qa-ui" ]]; then
     quit_app
-    for shot in workspace-paste inline-composer model-drag ui-light ui-narrow attachment-preview; do cp "$qa_dir/$shot.png" ".context/$shot.png"; done
+    for shot in workspace-paste inline-composer model-drag ui-light ui-narrow attachment-preview home-welcome home-overview workspace-search workspace-search-light; do cp "$qa_dir/$shot.png" ".context/$shot.png"; done
     mv "$qa_dir/result.json" "$qa_dir/first-pass"
     launch
     quit_app

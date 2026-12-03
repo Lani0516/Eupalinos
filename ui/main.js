@@ -13,10 +13,10 @@ import {
   modal,
   call,
   toast,
-  timeAgo,
   providers,
 } from "./common.js";
 import { paintModelChoice, optionsFor } from "./model-choice.js";
+import { installPaneSizing } from "./pane-sizing.js";
 import { actionMenu } from "./picker.js";
 import { L, t, language } from "./locale.js";
 import {
@@ -254,26 +254,6 @@ function sidebar() {
   queueSignals(visibleSignals().filter((id) => !(id in S.syncSignals)));
 }
 observeIdentity(() => sidebar());
-function homePage() {
-  const items = S.spaces.filter((w) => Boolean(w.archived) === S.archive);
-  const source = (location, glyph, title, detail) =>
-    `<button data-action="add-project" data-location="${location}"><span class="source-icon">${icon(glyph, 20)}</span><span><strong>${title}</strong><small>${detail}</small></span>${icon("ChevronRight", 15)}</button>`;
-  const list = items
-    .map((w) => {
-      const root = S.roots.find((r) => r.space === w.id);
-      const repo = S.repos.find((p) => p.id === root?.repo);
-      const remote = root?.kind === "ssh";
-      const detail = (
-        remote ? [root.host, root.path] : [repo?.name, root?.branch]
-      )
-        .filter(Boolean)
-        .join(" · ");
-      return `<button type="button" class="home-row" id="home-workspace-${esc(w.id)}" data-context="workspace" data-action="space" data-id="${esc(w.id)}" aria-haspopup="menu">${icon(remote ? "SquareTerminal" : "GitBranch")}<span class="home-item"><strong>${esc(w.name)}</strong><small title="${esc(detail)}">${esc(detail)}</small></span><span class="spacer"></span><small>${timeAgo(w.created)}</small>${icon("ChevronRight", 14)}</button>`;
-    })
-    .join("");
-  $("#view").innerHTML =
-    `<div class="page">${logo()}<div class="page-head"><h1>${t(S.archive ? "Archived workspaces" : items.length ? "Workspaces" : "Welcome to Eupalinos")}</h1>${items.length && !S.archive ? `<button class="secondary" data-action="create">${t("New workspace")}</button>` : ""}</div>${items.length ? `<div class="subhead">${t(S.archive ? "Archived workspaces" : "Recent workspaces")}</div>${list}` : S.archive ? `<p>${t("No archived workspaces.")}</p>` : `<p>${L("Choose a project to open a workspace.", "選擇專案，開啟工作區。")}</p><div class="home-sources">${source("local", "FolderOpen", L("Open a local repository", "開啟本機儲存庫"), L("Create a branch and work with an agent on this Mac.", "在這台 Mac 建立分支，開始與代理協作。"))}${source("remote", "SquareTerminal", t("Connect via SSH"), L("Browse remote files and open a terminal on the host.", "瀏覽遠端檔案，並在主機上開啟終端機。"))}</div>`}${S.repos.length && !S.archive ? `<div class="subhead">${t("Repositories")}</div>${S.repos.map((r) => row("create", "FolderGit2", r.name, "", `data-repo="${esc(r.id)}"`)).join("")}${row("add-project", "Plus", "Add project")}` : ""}</div>`;
-}
 function setPaneHidden(side, hidden) {
   $("#layout").classList.toggle(`hide-${side}`, hidden);
   $(`#${side}-pane`).inert = hidden;
@@ -294,12 +274,14 @@ function tabs() {
   $("#workspace-titlebar").innerHTML =
     `<button class="workspace-title" data-action="${S.space ? "workspace-menu" : "home"}" title="${esc(S.space ? name + " · " + t("Workspace options") : name)}" ${menu}>${esc(name)}</button><span class="spacer" data-tauri-drag-region></span>` +
     showLeft +
-    button(
-      "right",
-      "PanelRight",
-      "Toggle inspector",
-      `aria-controls="inspector" aria-expanded="${!layout.contains("hide-right")}"`,
-    );
+    (S.root
+      ? button(
+          "right",
+          "PanelRight",
+          "Toggle inspector",
+          `aria-controls="inspector" aria-expanded="${!layout.contains("hide-right")}"`,
+        )
+      : "");
 
   const bar = $("#chat-tabs");
   bar.hidden = !S.chat;
@@ -362,9 +344,6 @@ async function chatView(token) {
   if (!S.chat) return;
   const chat = S.chat.id;
   const request = ++chatToken;
-  const oldView = $("#view"),
-    nearEnd =
-      oldView.scrollHeight - oldView.scrollTop - oldView.clientHeight < 65;
   const { entries, older } = await call("transcript", {
     chat,
     from: S.historyChat === chat ? S.historyFrom : null,
@@ -381,9 +360,9 @@ async function chatView(token) {
   S.historyChat = chat;
   S.history = entries;
   S.older = older;
-  await displayChat(token, nearEnd);
+  await displayChat(token);
 }
-async function displayChat(token, scroll = true) {
+async function displayChat(token, follow = true) {
   const view = $("#view");
   const chat = S.chat.id;
   if (!S.history.length) {
@@ -412,6 +391,9 @@ async function displayChat(token, scroll = true) {
   if (token !== renderToken || S.screen !== "chat" || S.chat?.id !== chat)
     return;
   renderThread(view, S.history, {
+    chat,
+    follow,
+    provider: S.chat.provider,
     active: S.active.includes(S.chat.id),
     expand: S.settings.tools_open === "on",
     older: S.older,
@@ -422,7 +404,6 @@ async function displayChat(token, scroll = true) {
           : body,
       ),
   });
-  if (scroll) view.scrollTop = view.scrollHeight;
 }
 async function refreshGit(reloadFiles = false) {
   const n = ++loadToken,
@@ -449,11 +430,16 @@ async function render() {
     composerUI = await import("./composer.js");
     if (token !== renderToken) return;
   }
+  const atHome = S.screen === "home" || !S.root;
+  $("#layout").classList.toggle("at-home", atHome);
   sidebar();
   tabs();
   composer();
-  if (S.screen === "home" || !S.root) homePage();
-  else if (S.screen === "remote") remoteHome(S);
+  if (atHome) {
+    const { renderHome } = await import("./home.js");
+    if (token !== renderToken) return;
+    renderHome($("#view"), S);
+  } else if (S.screen === "remote") remoteHome(S);
   else if (S.screen === "chat") await chatView(token);
   else if (S.screen === "file") {
     const file = S.file;
@@ -501,7 +487,9 @@ let dockToken = 0;
 async function dock(focus = false) {
   const generation = ++dockToken,
     root = S.root?.id;
-  if (S.space?.archived) {
+  $("#term-resize").hidden = $("#dock").hidden =
+    !root || Boolean(S.space?.archived);
+  if ($("#dock").hidden) {
     termModule?.detach();
     $("#dockhead").innerHTML = "";
     $("#dockbody").innerHTML = "";
@@ -1230,10 +1218,13 @@ async function act(a, el) {
       return;
     case "left":
     case "right": {
+      if (a === "right" && !S.root) return;
       const pane = $(`#${a}-pane`);
       const hide = !pane.inert;
       const focused = document.activeElement;
-      const restoreFocus = focused === el || (hide && pane.contains(focused));
+      const restoreFocus =
+        focused === el ||
+        (hide && (pane.contains(focused) || focused === $(`#split-${a}`)));
       setPaneHidden(a, hide);
       setLocal("hide-" + a, hide ? "1" : "0");
       tabs();
@@ -1328,6 +1319,8 @@ async function act(a, el) {
       return settings("account");
     case "usage-page":
       return settings("usage");
+    case "manage-usage":
+      return call("manage_usage", { provider: el.dataset.provider });
     case "preferences":
       return settings();
     case "toggle-file-search": {
@@ -1396,8 +1389,7 @@ async function act(a, el) {
       return render();
     case "older": {
       const cid = S.chat.id,
-        before = S.history[0].seq,
-        old = $("#view").scrollHeight;
+        before = S.history[0].seq;
       const { entries: added, older } = await call("transcript", {
         chat: cid,
         before,
@@ -1413,7 +1405,6 @@ async function act(a, el) {
       S.historyFrom = S.history[0].seq;
       S.older = older;
       await displayChat(renderToken, false);
-      $("#view").scrollTop = $("#view").scrollHeight - old;
       return;
     }
     case "toggle-usage":
@@ -1811,50 +1802,10 @@ $("#dialog").addEventListener("click", (e) => {
       e.currentTarget.close();
   }
 });
-function divider(id, css, key, measure, min, max) {
-  const prev = Number(getLocal(key));
-  if (prev >= min && prev <= max)
-    document.documentElement.style.setProperty(css, prev + "px");
-  $(id).onpointerdown = (e) => {
-    e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    const layout = handle.matches(".divider") ? $("#layout") : null;
-    layout?.classList.add("resizing");
-    const move = (e) => {
-      const val = Math.round(Math.max(min, Math.min(max, measure(e))));
-      document.documentElement.style.setProperty(css, val + "px");
-      setLocal(key, val);
-    };
-    const done = () => {
-      layout?.classList.remove("resizing");
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("lostpointercapture", done);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("lostpointercapture", done);
-  };
-}
 async function boot() {
   for (const a of ["left", "right"])
     setPaneHidden(a, getLocal("hide-" + a) === "1");
-  divider("#split-left", "--left", "leftSize", (e) => e.clientX, 165, 345);
-  divider(
-    "#split-right",
-    "--right",
-    "rightSize",
-    (e) => innerWidth - e.clientX,
-    235,
-    530,
-  );
-  divider(
-    "#term-resize",
-    "--dock",
-    "dockSize",
-    (e) => innerHeight - e.clientY,
-    110,
-    550,
-  );
+  installPaneSizing();
   await Promise.all([
     listen("workspace-files-changed", ({ payload }) => {
       queueSignals([S.roots.find((r) => r.id === payload)?.space]);
@@ -1977,7 +1928,7 @@ window.addEventListener("focus", () => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.isComposing) return;
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
     const target = e.target.closest?.("[data-context]");
     if (target && !target.closest("[inert]")) {

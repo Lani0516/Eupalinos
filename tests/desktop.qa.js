@@ -293,10 +293,8 @@
     await click('[data-x="finish"]');
     assert(el("#experience").hidden, "Finish first-run guide");
     // The QA bundle can reuse its WebKit store across runs.
-    for (const side of ["left", "right"]) {
-      if (el("#layout").classList.contains("hide-" + side))
-        await click('#tabs [data-action="' + side + '"]');
-    }
+    if (el("#layout").classList.contains("hide-left"))
+      await click('#tabs [data-action="left"]');
     const lights = await call("qa_traffic_lights");
     const [[closeLeft, closeTop], [, minimizeTop], [, zoomTop, lightsRight]] =
       lights;
@@ -424,6 +422,14 @@
       "Search matches control labels",
     );
     await click('.pref-result[data-page="models"]');
+    assert(
+      document.activeElement === el(".model-presets") &&
+        document.activeElement
+          .getAttribute("aria-label")
+          .toLowerCase()
+          .includes("reasoning"),
+      "Selecting a settings search result focuses the matching setting",
+    );
     await click(".model-overrides-other > summary");
     await click('.model-override:has([data-pref="model_cursor"]) summary');
     await choice('[data-pref="model_cursor"]', "fixture-model");
@@ -687,7 +693,11 @@
         projects.getBoundingClientRect().height === 0,
       "My workspaces collapses the whole project list",
     );
-    checkPaneTransitions();
+    assert(
+      !el('#tabs [data-action="right"]') &&
+        el("#right-pane").getBoundingClientRect().width === 0,
+      "Home omits workspace-only inspector controls",
+    );
     if (projects.inert) await click(toggle);
     const projectRow = "#project-row-" + secondRepo.id;
     const projectToggle = projectRow + " .repo-toggle";
@@ -1015,7 +1025,9 @@
     );
     text(el("#prompt"), "");
     assert(
-      el(".send").disabled && !el("#chat-status").textContent.trim(),
+      el(".send").disabled &&
+        !el('[data-metric="context"]') &&
+        !el('[data-metric="tokens"]'),
       "An empty chat keeps sending disabled and unreported metrics out of the composer",
     );
     const srcFolder = '#file-results [data-action="dir"][data-path="src"]';
@@ -1024,6 +1036,7 @@
       () => el(srcFolder) && el("#dock-mount .xterm") && activeTerminalTab(),
       "Open the workspace file tree and shell",
     );
+    checkPaneTransitions();
     const firstShell = activeTerminalTab().dataset.id;
     const folderBounds = el(srcFolder).getBoundingClientRect(),
       dockBounds = el("#dock-mount").getBoundingClientRect();

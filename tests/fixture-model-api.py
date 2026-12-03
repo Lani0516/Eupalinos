@@ -25,7 +25,17 @@ if sys.argv[1] == "claude":
     ]
     if expanded:
         rows.append(dict(value="test-next", resolvedModel="claude-fixture-next", displayName="New Claude fixture", supportedEffortLevels=["low","adaptive-test"]))
-    emit({"type":"control_response","response":{"request_id":"models","subtype":"success","response":{"models":rows}}})
+    for line in sys.stdin:
+        packet = json.loads(line)
+        request = packet["request"]
+        if request["subtype"] == "initialize":
+            result = {"models": rows, "account": {"apiProvider": "firstParty", "subscriptionType": "max"}}
+        elif request == {"subtype": "get_usage", "skip_behaviors": True}:
+            result = {"subscription_type": "max", "rate_limits_available": True,
+                      "rate_limits": {"five_hour": {"utilization": 0}, "seven_day": {"utilization": 46}}}
+        else:
+            raise ValueError(request)
+        emit({"type":"control_response","response":{"request_id":packet["request_id"],"subtype":"success","response":result}})
 else:
     for line in sys.stdin:
         req = json.loads(line)
@@ -36,6 +46,8 @@ else:
             result = {"userAgent": "Fixture"}
         elif method == "account/read":
             result = {"account": {"type": "chatgpt", "planType": "pro"}}
+        elif method == "account/rateLimits/read":
+            result = {"rateLimits": {"limitId": "codex", "primary": {"windowDurationMins": 10080, "usedPercent": 60}, "secondary": None}}
         elif method == "model/list" and req["params"].get("cursor") is None:
             result = {"data": [codex("gpt-6.2-sol","GPT-6.2 Sol",["low","medium","high","xhigh","max","ultra"],"medium",["priority","ultrafast"],True), {"id":"hidden-model","hidden":True}], "nextCursor":"fixture-page-two"}
         elif method == "model/list" and req["params"]["cursor"] == "fixture-page-two":

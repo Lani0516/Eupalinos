@@ -26,16 +26,33 @@
           <footer id="sidefoot"></footer>
         </aside>
       </div>
-      <div class="divider" id="split-left"></div>
+      <div
+        class="divider"
+        id="split-left"
+        role="separator"
+        tabindex="0"
+        aria-controls="sidebar"
+        aria-orientation="vertical"
+      ></div>
       <main id="center">
         <header id="tabs">
           <div id="workspace-titlebar" data-tauri-drag-region></div>
           <nav id="chat-tabs" hidden></nav>
         </header>
-        <section id="view"></section>
+        <section id="view" tabindex="-1"></section>
+        <div id="latest-slot">
+          <button type="button" id="latest-message" hidden></button>
+        </div>
         <div id="composer" hidden></div>
       </main>
-      <div class="divider" id="split-right"></div>
+      <div
+        class="divider"
+        id="split-right"
+        role="separator"
+        tabindex="0"
+        aria-controls="inspector"
+        aria-orientation="vertical"
+      ></div>
       <div class="side-pane" id="right-pane">
         <aside id="inspector">
           <header id="githead"></header>
@@ -51,7 +68,13 @@
             <div id="inspect-actions"></div>
           </nav>
           <div id="inspect-content"></div>
-          <div id="term-resize"></div>
+          <div
+            id="term-resize"
+            role="separator"
+            tabindex="0"
+            aria-controls="dock"
+            aria-orientation="horizontal"
+          ></div>
           <section id="dock">
             <header id="dockhead"></header>
             <div id="dockbody"></div>
