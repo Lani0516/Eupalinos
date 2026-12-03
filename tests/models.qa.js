@@ -519,7 +519,19 @@ window.qaModels = async ({
   );
   await press("#dialog .model-control");
   await press(await preset(opus));
-  await click("#dialog [type=submit]");
+  await until(
+    () =>
+      !el("#model-picker[open]") &&
+      el('#dialog [name="provider"]')?.value === "claude",
+    "Apply the Claude preset before submitting the new chat",
+  );
+  await press("#dialog [type=submit]");
+  await until(
+    () =>
+      el("#chat-status")?.dataset.provider === "claude" &&
+      el("#composer").dataset.chat !== chat,
+    "Open the newly created Claude chat",
+  );
   const chats = (await call("state")).chats;
   assert(
     chats.some(
