@@ -80,6 +80,19 @@ fn size(v: &Value) -> PtySize {
         pixel_height: 0,
     }
 }
+
+fn remove_inherited_npm_prefix(cmd: &mut CommandBuilder) {
+    // npm lifecycle scripts export their install prefix. nvm checks every casing.
+    let keys: Vec<_> = cmd
+        .iter_full_env_as_str()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("npm_config_prefix"))
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    for key in keys {
+        cmd.env_remove(key);
+    }
+}
+
 impl Terminals {
     pub fn picker(&self, key: &str) -> Result<(String, Option<u32>)> {
         let terms = self.0.lock().unwrap();
@@ -207,6 +220,9 @@ impl Terminals {
             cmd.env("TERM", "xterm-256color");
             cmd.env("COLORTERM", "truecolor");
             cmd.env_remove("CLAUDECODE");
+            if matches!(kind, "shell" | "action" | "setup" | "archive") {
+                remove_inherited_npm_prefix(&mut cmd);
+            }
             for (k, v) in db::workspace_environment(db, root)? {
                 cmd.env(k, v);
             }
@@ -330,6 +346,27 @@ impl Terminals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn login_shell_drops_the_launchers_prefix_and_keeps_other_npm_settings() {
+        let mut cmd = CommandBuilder::new("/bin/zsh");
+        for key in [
+            "npm_config_prefix",
+            "NPM_CONFIG_PREFIX",
+            "npm_CONFIG_PREFIX",
+        ] {
+            cmd.env(key, "/opt/homebrew");
+        }
+        cmd.env("npm_config_cache", "/tmp/npm-cache");
+        remove_inherited_npm_prefix(&mut cmd);
+        assert!(!cmd
+            .iter_full_env_as_str()
+            .any(|(key, _)| key.eq_ignore_ascii_case("npm_config_prefix")));
+        assert_eq!(
+            cmd.get_env("npm_config_cache"),
+            Some(std::ffi::OsStr::new("/tmp/npm-cache"))
+        );
+    }
+
     #[test]
     fn ring_is_bounded_and_reports_loss() {
         let mut b = Buffer::default();

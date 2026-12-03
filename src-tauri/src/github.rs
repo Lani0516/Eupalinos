@@ -195,21 +195,6 @@ fn status(db: &Connection, dir: &Path) -> Result<Value> {
     }
     Ok(value)
 }
-fn open_url(url: &str) -> Result<()> {
-    #[cfg(feature = "desktop-qa")]
-    {
-        let _ = url;
-        Ok(())
-    }
-    #[cfg(not(feature = "desktop-qa"))]
-    {
-        Command::new("/usr/bin/open")
-            .arg(url)
-            .spawn()
-            .map_err(err)?;
-        Ok(())
-    }
-}
 pub fn dispatch(db: &Connection, dir: &Path, op: &str, v: &Value) -> Result<Value> {
     match op {
         "github_pr_preview" => pr::preview(db, dir, arg(v, "root")?),
@@ -296,7 +281,7 @@ pub fn dispatch(db: &Connection, dir: &Path, op: &str, v: &Value) -> Result<Valu
                     "auth login --hostname github.com --web --skip-ssh-key",
                 ),
                 "download" => {
-                    open_url("https://cli.github.com/")?;
+                    crate::open_url("https://cli.github.com/")?;
                     return Ok(Value::Null);
                 }
                 _ => return Err("Unknown setup action".into()),
@@ -336,7 +321,7 @@ pub fn dispatch(db: &Connection, dir: &Path, op: &str, v: &Value) -> Result<Valu
                         if kind == "issue" { "issues" } else { "pulls" }
                     )
                 };
-                open_url(&url)?;
+                crate::open_url(&url)?;
                 return Ok(Value::Null);
             }
             let exe = tool(dir, "gh").ok_or("GitHub CLI is not installed")?;

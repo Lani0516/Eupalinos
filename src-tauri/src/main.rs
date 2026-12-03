@@ -19,6 +19,17 @@ use serde_json::{json, Value};
 use std::{fs::File, path::PathBuf, sync::Arc, time::Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+fn open_url(url: &str) -> Result<()> {
+    #[cfg(feature = "desktop-qa")]
+    let _ = url;
+    #[cfg(not(feature = "desktop-qa"))]
+    std::process::Command::new("/usr/bin/open")
+        .arg(url)
+        .spawn()
+        .map_err(err)?;
+    Ok(())
+}
+
 struct Runtime {
     dir: PathBuf,
     workspaces: PathBuf,
@@ -129,6 +140,16 @@ async fn dispatch(
         let workspaces=git::storage::projects(&db,&default_projects);
         match op.as_str() {
             "model_catalog" => Ok(json!(models::catalog(&db, &dir, arg(&data, "provider")?, data["root"].as_str())?)),
+            "account_usage" => Ok(json!(models::account::read(&db, &dir, arg(&data, "chat")?)?)),
+            "manage_usage" => {
+                let url = match arg(&data, "provider")? {
+                    "codex" => "https://chatgpt.com/settings/usage",
+                    "claude" => "https://claude.ai/settings/usage",
+                    _ => return Err("No subscription usage page for this provider".into()),
+                };
+                open_url(url)?;
+                Ok(json!(url))
+            }
             "project_clone" | "project_quick" => github::import::create(&mut db,&dir,&workspaces,&data,op=="project_quick"),
             "workspace_signals"=>git::close::signals(&db,&data),
             "workspace_close_preview"=>git::close::preview(&db,arg(&data,"space")?),

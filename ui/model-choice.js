@@ -82,12 +82,42 @@ export function optionSummary({ effort, speed }) {
     .filter(Boolean)
     .join(" · ");
 }
-export function modelCaption({ provider, model, effort, speed }) {
-  return `${agentLogo(provider)}<span class="model-name" title="${esc(model || providers[provider])}">${esc(titleFor(model, provider))}</span>${effort ? `<small>${esc(effortName(effort))}</small>` : ""}${speed ? `<small class="model-speed">${["fast", "ultrafast"].includes(speed) ? icon("Zap", 12) : ""}${esc(speedName(speed))}</small>` : ""}${icon("ChevronDown", 12)}`;
+export function modelCaption(
+  { provider, model, effort, speed },
+  compact = false,
+) {
+  const fast = speed === "fast" || speed === "ultrafast";
+  const speedLabel = esc(speedName(speed));
+  const speedText = compact && (fast || speed === "standard") ? "" : speedLabel;
+  const speedMark = fast ? icon("Zap", 12) : "";
+  return [
+    compact ? "" : agentLogo(provider),
+    `<span class="model-name"${compact ? "" : ` title="${esc(model || providers[provider])}"`}>${esc(titleFor(model, provider))}</span>`,
+    effort ? `<small>${esc(effortName(effort))}</small>` : "",
+    speedMark || speedText
+      ? `<small class="model-speed" title="${speedLabel}">${speedMark}${speedText}</small>`
+      : "",
+    icon("ChevronDown", 12),
+  ].join("");
 }
 export function paintModelChoice(trigger, choice) {
-  trigger.innerHTML = modelCaption(choice);
   const surface = trigger.closest(".composer-box, form");
+  const compact = surface?.matches(".composer-box");
+  trigger.innerHTML = modelCaption(choice, compact);
+  if (compact) {
+    const detail = [
+      providers[choice.provider],
+      titleFor(choice.model, choice.provider),
+      optionSummary(choice),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    trigger.title = detail;
+    trigger.setAttribute(
+      "aria-label",
+      L("Model options", "模型選項") + " · " + detail,
+    );
+  }
   if (surface) surface.dataset.ultra = String(choice.effort === "ultra");
 }
 export function modelField(choice) {

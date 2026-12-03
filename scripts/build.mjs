@@ -11,7 +11,7 @@ import {
 await mkdir("dist", { recursive: true });
 for (const name of await readdir("dist")) {
   if (
-    /^(chunk|markdown|terminal|settings|project-picker|workspace-form|workspace-close|model-picker|composer|choice-menu|agent-catalog|quick-search|workspace-menu|transcript|file-view)-[A-Z0-9]+\.js$/.test(
+    /^(chunk|markdown|terminal|settings|project-picker|workspace-form|workspace-close|model-picker|composer|choice-menu|agent-catalog|quick-search|workspace-menu|transcript|file-view|home)-[A-Z0-9]+\.js$/.test(
       name,
     )
   )

@@ -1,5 +1,5 @@
 import { $, esc, icon, button, call, toast } from "./common.js";
-import { modelCaption, optionsFor } from "./model-choice.js";
+import { optionsFor, paintModelChoice } from "./model-choice.js";
 import { L, t } from "./locale.js";
 import {
   bindAttachmentInput,
@@ -118,10 +118,64 @@ export async function queryUsage(chat) {
   totals.set(chat, data);
   const slot = $("#chat-status");
   if (slot?.dataset.chat === chat) {
-    slot.innerHTML = usageStrip(data) || esc(slot.dataset.empty);
+    paintStatus(slot);
     updateRing(slot.parentElement, data);
   }
 }
+const accounts = new Map();
+function paintStatus(slot) {
+  const entry = accounts.get(slot.dataset.account);
+  // While the current account is being identified, keep old chat quotas out of its slot.
+  const account =
+    entry?.value ?? (entry?.expires === Infinity ? { windows: [] } : null);
+  const html =
+    usageStrip(totals.get(slot.dataset.chat), slot.dataset.provider, account) ||
+    (slot.dataset.empty
+      ? `<span class="usage-pending">${esc(slot.dataset.empty)}</span>`
+      : "");
+  if (slot.usageMarkup === html) return;
+  const focus =
+    slot.contains(document.activeElement) &&
+    document.activeElement.dataset.action;
+  slot.innerHTML = html;
+  slot.usageMarkup = html;
+  if (focus) {
+    const next =
+      slot.querySelector(`[data-action="${focus}"]`) ??
+      slot.parentElement.querySelector('[data-action="toggle-usage"]');
+    next?.focus({ preventScroll: true });
+  }
+}
+function refreshAccount(slot) {
+  if (
+    !slot ||
+    slot.hidden ||
+    !["codex", "claude"].includes(slot.dataset.provider)
+  )
+    return;
+  const key = slot.dataset.account;
+  const now = Date.now();
+  const cached = accounts.get(key);
+  if (cached && cached.expires > now) return;
+  for (const [scope, entry] of accounts) {
+    if (entry.expires <= now) accounts.delete(scope);
+  }
+  const entry = { value: cached?.value, expires: Infinity };
+  accounts.set(key, entry);
+  call("account_usage", { chat: slot.dataset.chat })
+    .then((value) => {
+      entry.value = value;
+    })
+    .catch(() => {
+      entry.value = null;
+    })
+    .finally(() => {
+      entry.expires = Date.now() + 60000;
+      const active = $("#chat-status");
+      if (active?.dataset.account === key) paintStatus(active);
+    });
+}
+window.addEventListener("focus", () => refreshAccount($("#chat-status")));
 function updateRing(element, data) {
   const last = data?.last;
   const ratio =
@@ -208,14 +262,23 @@ export function drawComposer(s, act, refresh, provider) {
     box = el.querySelector(".composer-box");
   p.dataset.placeholder = placeholder;
   if (p.value.trim() === s.namingPrompts.get(chat)?.prompt) p.value = "";
-  box.dataset.ultra = String(choice.effort === "ultra");
   const slot = el.querySelector("#chat-status");
   slot.hidden = !usageOpen;
+  slot.dataset.provider = s.chat.provider;
+  slot.dataset.account = JSON.stringify([
+    s.root.id,
+    s.chat.provider,
+    s.settings[s.chat.provider],
+    s.settings.env_file,
+    s.repoPrefs?.find((p) => p.repo === s.root.repo && p.key === "env_file")
+      ?.value,
+  ]);
   slot.dataset.empty =
     s.settings.usage_strip === "on"
       ? L("Waiting for CLI usage…", "等待 CLI 回報用量⋯")
       : "";
-  slot.innerHTML = usageStrip(totals.get(chat)) || esc(slot.dataset.empty);
+  refreshAccount(slot);
+  paintStatus(slot);
   updateRing(el, totals.get(chat));
   const queue = el.querySelector(".queue-status");
   queue.hidden = !queued;
@@ -223,8 +286,22 @@ export function drawComposer(s, act, refresh, provider) {
     ? `${icon("ListEnd", 14)}<span>${L(queued + " queued", queued + " 則待送訊息")}</span>${!running ? '<button data-action="resume-queue">' + L("Resume", "繼續傳送") + "</button>" : ""}<button data-action="clear-queue">${t("Cancel")}</button>`
     : "";
   const sendKey = s.settings.send_key === "command" ? "⌘ ↵" : "↵";
-  el.querySelector(".compose-foot").innerHTML =
-    `<button type="button" class="text-button model-control" data-action="agent-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${L("Model options", "模型選項")}">${modelCaption(choice)}</button><button type="button" class="text-button plan-control" data-action="plan" aria-pressed="${s.plan}" title="${s.plan ? L("Switch to Code mode", "切換到程式模式") : L("Switch to Plan mode", "切換到規劃模式")}">${icon(s.plan ? "BookOpen" : "CodeXml", 14)}<span>${t(s.plan ? "Plan" : "Code")}</span></button><span class="spacer"></span><span class="compose-shortcut" aria-hidden="true">${sendKey}</span><button type="button" class="icon-button" data-action="toggle-usage" aria-controls="chat-status" aria-expanded="${usageOpen}" title="${usageLabel}" aria-label="${usageLabel}"><i class="context-ring" aria-hidden="true"></i></button>${button("attach-menu", "Plus", t("Add attachment"), 'aria-haspopup="menu" aria-expanded="false"')}<button type="button" class="send" data-action="send" ${running ? 'data-queue="1"' : ""} aria-label="${running ? L("Append message", "追加訊息") : t("Send message")}" title="${running ? L("Append after this turn", "在目前回合後追加") : t("Send") + " (" + sendKey + ")"}">${icon("ArrowUp", 16)}</button>${running ? `<button class="send stop-turn" type="button" data-action="stop" title="${t("Stop")}" aria-label="${t("Stop")}">${icon("Square", 12)}</button>` : ""}`;
+  const modeHint = s.plan
+    ? L("Switch to Code mode", "切換到程式模式")
+    : L("Switch to Plan mode", "切換到規劃模式");
+  const sendHint = running
+    ? L("Append after this turn", "在目前回合後追加")
+    : t("Send");
+  const foot = box.querySelector(".compose-foot");
+  foot.innerHTML = `
+    <button type="button" class="text-button model-control" data-action="agent-options" aria-haspopup="dialog" aria-expanded="false"></button>
+    <span class="spacer"></span>
+    <button type="button" class="icon-button" data-action="plan" aria-pressed="${s.plan}" aria-label="${L("Plan mode", "規劃模式")}" title="${modeHint}">${icon(s.plan ? "BookOpen" : "Blocks", 16)}</button>
+    <button type="button" class="icon-button" data-action="toggle-usage" aria-controls="chat-status" aria-expanded="${usageOpen}" title="${usageLabel}" aria-label="${usageLabel}"><i class="context-ring" aria-hidden="true"></i></button>
+    ${button("attach-menu", "Plus", t("Add attachment"), 'aria-haspopup="menu" aria-expanded="false"')}
+    ${running ? `<button class="icon-button stop-turn" type="button" data-action="stop" title="${t("Stop")}" aria-label="${t("Stop")}">${icon("Square", 12)}</button>` : ""}
+    <button type="button" class="send" data-action="send" ${running ? 'data-queue="1"' : ""} aria-label="${running ? L("Append message", "追加訊息") : t("Send message")}" title="${sendHint} (${sendKey})">${icon("ArrowUp", 16)}</button>`;
+  paintModelChoice(foot.querySelector(".model-control"), choice);
   const sendButton = box.querySelector('[data-action="send"]');
   p.ready = () => {
     const clips = controller.clips;

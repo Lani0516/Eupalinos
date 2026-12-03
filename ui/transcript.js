@@ -1,4 +1,4 @@
-import { esc, icon } from "./common.js";
+import { esc, icon, agentLogo, providers } from "./common.js";
 import { L } from "./locale.js";
 
 function userPrompt(body) {
@@ -206,17 +206,46 @@ function renderTurn(user, messages, active, options) {
     output
       .map(
         (m) =>
-          `<div class="message ${esc(m.role)}">${m.role === "assistant" ? options.markdown(m.body) : esc(m.body)}</div>`,
+          `<div class="message ${esc(m.role)}">${m.role === "assistant" ? options.author + options.markdown(m.body) : esc(m.body)}</div>`,
       )
       .join("")
   );
 }
 
+const viewPane = document.querySelector("#view");
+const latest = document.querySelector("#latest-message");
+let observedThread;
+function updateLatest() {
+  latest.hidden = !observedThread?.isConnected || -viewPane.scrollTop < 65;
+}
+const threadSize = new ResizeObserver(() => {
+  if (observedThread && !observedThread.isConnected) {
+    threadSize.unobserve(observedThread);
+    observedThread = null;
+  }
+  updateLatest();
+});
+threadSize.observe(viewPane);
+viewPane.addEventListener("scroll", updateLatest, { passive: true });
+latest.onclick = () => {
+  viewPane.scrollTop = 0;
+  (document.querySelector("#prompt") || viewPane).focus({
+    preventScroll: true,
+  });
+  updateLatest();
+};
+
 export function renderThread(
   view,
   entries,
-  { active, expand, older, markdown },
+  { chat, provider, active, expand, older, markdown, follow },
 ) {
+  // The single article stays chronological. Its scroll container measures offsets
+  // from the bottom, so a growing composer leaves a reader at the latest reply.
+  const sameChat =
+    observedThread?.isConnected && observedThread.dataset.chat === chat;
+  const previousTop = view.scrollTop,
+    previousHeight = view.scrollHeight;
   const open = new Map();
   for (const details of view.querySelectorAll(".activity-history")) {
     if (details.dataset.defaultOpen === String(expand))
@@ -224,7 +253,8 @@ export function renderThread(
   }
   const focused = document.activeElement?.closest(".activity-history > summary")
     ?.parentElement.dataset.turn;
-  const options = { expand, open, markdown };
+  const author = `<div class="reply-author">${agentLogo(provider)}${esc(providers[provider] || provider)}</div>`;
+  const options = { expand, open, markdown, author };
   const blocks = [];
   let user = null,
     messages = [];
@@ -237,7 +267,16 @@ export function renderThread(
     } else messages.push(m);
   }
   blocks.push(renderTurn(user, messages, active, options));
-  view.innerHTML = `<article class="thread">${older ? `<button class="compact" data-action="older">${L("Earlier messages", "較早的訊息")}</button>` : ""}${blocks.join("")}</article>`;
+  if (observedThread) threadSize.unobserve(observedThread);
+  view.innerHTML = `<article class="thread" data-chat="${esc(chat)}">${older ? `<button class="compact" data-action="older">${L("Earlier messages", "較早的訊息")}</button>` : ""}${blocks.join("")}</article>`;
+  observedThread = view.firstElementChild;
+  threadSize.observe(observedThread);
+  if (!sameChat || (follow && -previousTop < 65)) view.scrollTop = 0;
+  else if (follow)
+    view.scrollTop = previousTop - (view.scrollHeight - previousHeight);
+  else view.scrollTop = previousTop; // Prepending older turns keeps their successors in place.
+  updateLatest();
+  latest.innerHTML = icon("ArrowDown", 14) + L("Latest message", "最新訊息");
   if (focused)
     view
       .querySelector(`[data-turn="${focused}"] > summary`)

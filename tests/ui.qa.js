@@ -35,6 +35,18 @@ window.qaUI = async ({
   };
   const changed = (node) =>
     node.dispatchEvent(new Event("input", { bubbles: true }));
+  async function captureSettled(name) {
+    // Give the native snapshot a settled frame and hold it until WebKit has sampled it.
+    await Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().endTime < Infinity)
+        .map((a) => a.finished),
+    );
+    await delay(80);
+    await call("qa_capture", { name });
+    await delay(200);
+  }
   const saved = async () =>
     JSON.parse(
       (await call("state")).settings.find((s) => s.key === "model_presets")
@@ -64,6 +76,14 @@ window.qaUI = async ({
   await delay(220);
   await call("qa_capture", { name: "first-run" });
   await click('[data-x="finish"]');
+  assert(
+    el(".home-sources button") &&
+      getComputedStyle(el("#right-pane")).visibility === "hidden" &&
+      !el('#tabs [data-action="right"]') &&
+      el('#nav [data-action="home"]').getAttribute("aria-current") === "page",
+    "Home dedicates its content area to projects and exposes its current navigation state",
+  );
+  await captureSettled("home-welcome");
   await call("repo_add", { path: dir + "/fixture" });
   await call("setting", { key: "codex", value: dir + "/fixture-agent" });
   const presets = ["gpt-6.2-astra", "gpt-6.2-sol"].map((model) => ({
@@ -236,18 +256,249 @@ window.qaUI = async ({
     !el("#prompt").value && !el("#composer .chip"),
     "Successful first send clears submitted attachments",
   );
-  await until(() => el('[data-metric="context"]'), "Show real usage telemetry");
+  await until(
+    () =>
+      el('[data-metric="context"]') &&
+      el(".usage-plan")?.textContent.includes("Pro 200"),
+    "Show turn telemetry and the active subscription",
+  );
+  const usage = el("#chat-status");
+  const modelControl = el(".compose-foot .model-control");
+  assert(
+    modelControl.textContent.includes("GPT-6.2 Astra") &&
+      modelControl.querySelector(".lucide-zap") &&
+      !modelControl.textContent.includes("Fast") &&
+      !modelControl.querySelector("img") &&
+      modelControl.getAttribute("aria-label").includes("Fast") &&
+      [...el(".compose-foot").querySelectorAll("button")]
+        .map((b) => b.dataset.action)
+        .join(" ") === "agent-options plan toggle-usage attach-menu send",
+    "The composer keeps its model and effort legible and groups the icon controls beside Send",
+  );
+  const zhUsage = document.documentElement.lang === "zh-Hant";
   assert(
     el('[data-metric="context"]').textContent.includes("35%") &&
-      el('[data-metric="limit"]').textContent.includes("7d") &&
-      el('[data-metric="tokens"]').textContent.includes("5.1K"),
-    "Context, tokens and quota window use actual CLI telemetry",
+      el('[data-metric="limit"]').textContent.includes(
+        zhUsage ? "7 天" : "7d",
+      ) &&
+      el('[data-metric="context"]').textContent.includes("291.1k / 828.4k") &&
+      el('[data-metric="tokens"]').textContent.includes("5.1k") &&
+      usage.querySelectorAll("[data-window]").length === 1 &&
+      !usage.querySelector('[data-window="300"]'),
+    "Context counts, tokens and the single weekly Pro quota use actual CLI telemetry",
+  );
+  assert(
+    usage.offsetHeight <= 56 &&
+      usage.querySelectorAll('button[data-action="usage-page"]').length === 1,
+    "The four columns share one compact band with one keyboard stop for details",
+  );
+  const usageDetails = usage.querySelector('[data-action="usage-page"]');
+  usageDetails.focus();
+  assert(
+    document.activeElement === usageDetails &&
+      el('[data-metric="limit"]').textContent.includes("60%") &&
+      usageDetails.title.includes("291,100") &&
+      usageDetails.title.includes("828,400"),
+    "The focusable summary labels quota use and retains exact context counts",
+  );
+  const manage = usage.querySelector('[data-action="manage-usage"]');
+  manage.focus();
+  assert(
+    document.activeElement === manage &&
+      (await call("manage_usage", { provider: manage.dataset.provider })) ===
+        "https://chatgpt.com/settings/usage",
+    "The signed-in account has a keyboard-accessible link to provider usage",
   );
   assert(
     el("#chat-status").getBoundingClientRect().bottom <=
       el(".composer-box").getBoundingClientRect().top + 1,
     "Usage strip does not cover the prompt",
   );
+  const claudeChat = await call("new_chat", {
+    root: chat.root,
+    provider: "claude",
+  });
+  await click('[data-metric="limit"]');
+  await until(
+    () => el(".usage-table tbody")?.textContent.includes("Codex"),
+    "Open usage details from the inline quota",
+  );
+  await click('[data-x="back"]');
+  await click(`[data-action="switch-chat"][data-id="${claudeChat}"]`);
+  await until(
+    () => el(".usage-plan")?.textContent === "Max",
+    "Read the Claude subscription in its own workspace",
+  );
+  assert(
+    el('[data-window="300"]')?.textContent.includes("0%") &&
+      el('[data-window="10080"]')?.textContent.includes("46%") &&
+      !el('[data-metric="context"]') &&
+      !el('[data-metric="tokens"]'),
+    "A fresh Max chat shows both reported windows, including zero usage",
+  );
+  await click(`[data-action="switch-chat"][data-id="${chat.id}"]`);
+  await until(
+    () =>
+      el(".usage-plan")?.textContent === "Pro 200" &&
+      !el('[data-window="300"]'),
+    "Returning to Codex restores its weekly-only account",
+  );
+  const split = el("#split-right"),
+    inspector = el("#inspector");
+  const initialWidth = inspector.clientWidth;
+  split.focus();
+  key(split, "ArrowLeft");
+  await until(
+    () =>
+      inspector.clientWidth > initialWidth &&
+      Number(split.getAttribute("aria-valuenow")) === inspector.clientWidth,
+    "Resize the inspector from its keyboard separator",
+  );
+  assert(
+    document.activeElement === split &&
+      localStorage.getItem("rightSize") === String(inspector.clientWidth),
+    "Resizing leaves keyboard focus in place and saves the visible width",
+  );
+  split.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  await until(
+    () =>
+      inspector.clientWidth === initialWidth &&
+      !localStorage.getItem("rightSize"),
+    "Reset the inspector to its responsive width",
+  );
+  const splitterFrame = split.getBoundingClientRect();
+  const pointer = {
+    x: splitterFrame.right + 1,
+    y: splitterFrame.top + 120,
+  };
+  for (const [phase, dx] of [
+    ["down", 0],
+    ["drag", -24],
+    ["up", -24],
+  ]) {
+    await call("qa_mouse_event", { phase, x: pointer.x + dx, y: pointer.y });
+    await delay(50);
+  }
+  assert(
+    inspector.clientWidth === initialWidth + 24 &&
+      !el("#layout").classList.contains("resizing"),
+    "Native pointer dragging moves the divider by the pointer distance and releases capture",
+  );
+  split.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  const dockSplit = el("#term-resize"),
+    oldDock = el("#dock").clientHeight;
+  key(dockSplit, "ArrowDown");
+  await until(
+    () => el("#dock").clientHeight < oldDock,
+    "Resize the terminal vertically",
+  );
+  dockSplit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+
+  await click('#nav [data-action="home"]');
+  await until(
+    () =>
+      el(".home-row[data-action=space]") && !el("#tabs [data-action=right]"),
+    "Open the workspace overview",
+  );
+  assert(
+    el(".home-repo").title.includes("/fixture") &&
+      el(".home-row[data-action=space] small").textContent.includes(
+        "topic/clipboard-review",
+      ),
+    "The overview identifies each workspace by branch and each repository by path",
+  );
+  await captureSettled("home-overview");
+  await click("#brand [data-action=search]");
+  const query = el("#query");
+  assert(
+    document.activeElement === query &&
+      el("#results").querySelectorAll("section").length === 2,
+    "Quick search opens on its query and groups recent workspaces separately from commands",
+  );
+  await captureSettled("workspace-search");
+  text(query, "no-workspace-or-command-matches-this");
+  await click("#results [data-clear]");
+  assert(
+    !query.value && document.activeElement === query,
+    "Clearing empty results restores recent items and query focus",
+  );
+  text(query, "topic/clipboard-review");
+  key(query, "Enter", { isComposing: true, keyCode: 229 });
+  assert(
+    el("#dialog").open && document.activeElement === query,
+    "IME confirmation stays in the quick-search field",
+  );
+  key(query, "ArrowDown");
+  assert(
+    document.activeElement.dataset.root === chat.root,
+    "Arrow navigation reaches the matching checkout",
+  );
+  document.activeElement.click();
+  await until(
+    () =>
+      el("#prompt") &&
+      !el("#dialog").open &&
+      getComputedStyle(el("#right-pane")).visibility === "visible",
+    "Search returns to the workspace and restores its inspector",
+  );
+
+  // Exercise overflow with a long real message in the disposable chat.
+  const longPrompt = Array.from(
+    { length: 45 },
+    (_, i) => "Workspace review " + (i + 1),
+  ).join("\n");
+  text(el("#prompt"), longPrompt);
+  await action("send");
+  await until(
+    () =>
+      el(".thread")?.textContent.includes("Workspace review 45") &&
+      el(".message.assistant:last-child")?.textContent.includes(
+        "Workspace review complete.",
+      ) &&
+      el('.thread [data-action="older"]') &&
+      !el(".run-clock"),
+    "Render a scrollable chat turn",
+  );
+  el(".thread > :first-child").scrollIntoView({ block: "start" });
+  await until(
+    () => !el("#latest-message").hidden,
+    "Reveal the latest-message shortcut when reading history",
+  );
+  const firstUser = () =>
+    [...document.querySelectorAll(".thread .message.user")].find((node) =>
+      node.textContent.startsWith("Workspace review 1"),
+    );
+  const beforePrepend = firstUser().getBoundingClientRect().top;
+  await click('.thread [data-action="older"]');
+  await until(
+    () =>
+      el(".thread .message.user").textContent.includes(
+        "Verify inline attachments",
+      ),
+    "Retrieve the previous turn",
+  );
+  assert(
+    Math.abs(firstUser().getBoundingClientRect().top - beforePrepend) < 2,
+    "Loading earlier turns preserves the visible message position",
+  );
+  const readingAt = el(".thread > :first-child").getBoundingClientRect().top;
+  await action("toggle-usage");
+  await delay(80);
+  assert(
+    !el("#latest-message").hidden &&
+      Math.abs(
+        el(".thread > :first-child").getBoundingClientRect().top - readingAt,
+      ) < 70,
+    "Resizing the composer while reading history keeps earlier messages in view",
+  );
+  await action("toggle-usage");
+  await click("#latest-message");
+  await until(
+    () =>
+      el("#latest-message").hidden && document.activeElement === el("#prompt"),
+    "Return to the latest message and resume typing",
+  );
+
   const input = el("#prompt");
   input.focus();
   paste(input, [
@@ -370,6 +621,12 @@ window.qaUI = async ({
     "Error notice clears before screenshots",
   );
   const retainedDraft = el("#prompt").value;
+  assert(
+    el("#latest-message").hidden &&
+      el(".thread > :last-child").getBoundingClientRect().bottom <=
+        el("#view").getBoundingClientRect().bottom + 1,
+    "The latest reply stays in view as the attachment composer changes height",
+  );
   await call("qa_capture", { name: "inline-composer" });
   await click("#composer .model-control");
   await until(() => el("#model-picker [data-preset]"), "Open saved models");
@@ -441,6 +698,9 @@ window.qaUI = async ({
     "Theme changes retain inline attachment drafts",
   );
   await call("qa_capture", { name: "ui-light" });
+  await click("#brand [data-action=search]");
+  await captureSettled("workspace-search-light");
+  await action("dismiss");
   await call("qa_zoom_key", { key: "=" });
   await call("qa_zoom_key", { key: "=" });
   await call("qa_zoom_key", { key: "=" });
@@ -449,6 +709,21 @@ window.qaUI = async ({
     el(".send").getBoundingClientRect().right <=
       el(".composer-box").getBoundingClientRect().right,
     "Send remains inside the composer at enlarged UI scale",
+  );
+  const narrowUsage = el("#chat-status");
+  const narrowBounds = narrowUsage.getBoundingClientRect();
+  assert(
+    narrowUsage.scrollWidth <= narrowUsage.clientWidth + 1 &&
+      [...narrowUsage.querySelectorAll("[data-metric]")].every((metric) => {
+        const bounds = metric.getBoundingClientRect();
+        return (
+          bounds.width > 0 &&
+          bounds.left >= narrowBounds.left - 1 &&
+          bounds.right <= narrowBounds.right + 1 &&
+          metric.scrollWidth <= metric.clientWidth + 1
+        );
+      }),
+    "Enlarged text keeps each usage metric readable inside the composer",
   );
   await call("qa_capture", { name: "ui-narrow" });
   await call("qa_zoom_key", { key: "0" });

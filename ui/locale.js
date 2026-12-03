@@ -242,6 +242,8 @@ const words = {
   "Open a Git repository to start an isolated workspace.":
     "開啟 Git 儲存庫，建立獨立的工作區。",
   "Test your changes here.": "在這裡測試你的變更。",
+  Sidebar: "側欄",
+  Inspector: "檢閱側欄",
   "Toggle sidebar": "切換側欄",
   "Toggle inspector": "切換檢閱側欄",
   "Review comment": "審查留言",

@@ -20,12 +20,14 @@ fn send(stdin: &mut impl Write, value: Value) -> Result<()> {
         .map_err(err)
 }
 
-fn response(reader: &mut impl BufRead, matches: impl Fn(&Value) -> bool) -> Result<Value> {
+fn response(reader: &mut dyn BufRead, matches: impl Fn(&Value) -> bool) -> Result<Value> {
     let mut line = String::new();
     loop {
         line.clear();
         if reader.read_line(&mut line).map_err(err)? == 0 {
-            return Err("The agent closed the model catalog without a complete response".into());
+            return Err(
+                "The agent closed the metadata connection without a complete response".into(),
+            );
         }
         let value: Value = serde_json::from_str(&line).map_err(err)?;
         if matches(&value) {
@@ -34,9 +36,9 @@ fn response(reader: &mut impl BufRead, matches: impl Fn(&Value) -> bool) -> Resu
     }
 }
 
-fn rpc(
+pub(super) fn rpc(
     stdin: &mut ChildStdin,
-    out: &mut impl BufRead,
+    out: &mut dyn BufRead,
     id: u64,
     method: &str,
     params: Value,
@@ -49,19 +51,23 @@ fn rpc(
     Ok(reply["result"].take())
 }
 
-fn codex(
-    mut stdin: ChildStdin,
-    out: &mut impl BufRead,
-    subscription_only: bool,
-) -> Result<Vec<Model>> {
+pub(super) fn initialize_codex(stdin: &mut ChildStdin, out: &mut dyn BufRead) -> Result<()> {
     rpc(
-        &mut stdin,
+        stdin,
         out,
         1,
         "initialize",
         json!({"clientInfo":{"name":"eupalinos","version":env!("CARGO_PKG_VERSION")},"capabilities":{}}),
     )?;
-    send(&mut stdin, json!({"method":"initialized"}))?;
+    send(stdin, json!({"method":"initialized"}))
+}
+
+fn codex(
+    mut stdin: ChildStdin,
+    out: &mut dyn BufRead,
+    subscription_only: bool,
+) -> Result<Vec<Model>> {
+    initialize_codex(&mut stdin, out)?;
     if subscription_only {
         let account = rpc(
             &mut stdin,
@@ -104,33 +110,30 @@ fn codex(
     Ok(entries)
 }
 
-fn claude(
-    mut stdin: ChildStdin,
-    out: &mut impl BufRead,
-    selected: Option<&str>,
-) -> Result<Vec<Model>> {
+pub(super) fn send_claude(stdin: &mut ChildStdin, id: &str, request: Value) -> Result<()> {
     send(
-        &mut stdin,
-        json!({"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}),
-    )?;
-    drop(stdin);
-    let reply = response(out, |v| {
-        v["type"] == "control_response" && v["response"]["request_id"] == "models"
-    })?;
-    let data = &reply["response"]["response"];
-    if reply["response"]["subtype"] != "success" || !data["models"].is_array() {
-        return Err("Claude Code could not list its available models".into());
-    }
-    Ok(claude_models(data, selected))
+        stdin,
+        json!({"type":"control_request","request_id":id,"request":request}),
+    )
 }
 
-pub(super) fn discover(
+pub(super) fn claude_reply(out: &mut dyn BufRead, id: &str) -> Result<Value> {
+    let mut reply = response(out, |v| {
+        v["type"] == "control_response" && v["response"]["request_id"] == id
+    })?;
+    if reply["response"]["subtype"] != "success" {
+        return Err(format!("Claude Code could not complete {id}"));
+    }
+    Ok(reply["response"]["response"].take())
+}
+
+pub(super) fn with_metadata<T: Send + 'static>(
     provider: &str,
     mut cmd: Command,
     dir: &Path,
     selected: Option<&str>,
-    subscription_only: bool,
-) -> Result<Vec<Model>> {
+    exchange: impl FnOnce(ChildStdin, &mut dyn BufRead) -> Result<T> + Send + 'static,
+) -> Result<T> {
     cmd.current_dir(dir)
         .env("PATH", crate::agent::search_path())
         .env_remove("CLAUDECODE")
@@ -163,24 +166,41 @@ pub(super) fn discover(
     let mut child = cmd.spawn().map_err(err)?;
     let stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
-    let selected = selected.map(str::to_owned);
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut out = BufReader::new(stdout.take(8 * 1024 * 1024));
-        let result = if is_codex {
-            codex(stdin, &mut out, subscription_only)
-        } else {
-            claude(stdin, &mut out, selected.as_deref())
-        };
-        let _ = tx.send(result);
+        let _ = tx.send(exchange(stdin, &mut out));
     });
     let result = rx
         .recv_timeout(Duration::from_secs(10))
-        .map_err(|e| format!("{provider} model catalog: {e}"));
+        .map_err(|e| format!("{provider} metadata: {e}"));
     // This subprocess owns only the temporary metadata connection. Reap it even on timeout.
     let _ = child.kill();
     let _ = child.wait();
     result?
+}
+
+pub(super) fn discover(
+    provider: &str,
+    cmd: Command,
+    dir: &Path,
+    selected: Option<&str>,
+    subscription_only: bool,
+) -> Result<Vec<Model>> {
+    let is_codex = provider == "codex";
+    let model = selected.map(str::to_owned);
+    with_metadata(provider, cmd, dir, selected, move |mut stdin, out| {
+        if is_codex {
+            return codex(stdin, out, subscription_only);
+        }
+        send_claude(&mut stdin, "models", json!({"subtype":"initialize"}))?;
+        drop(stdin);
+        let data = claude_reply(out, "models")?;
+        if !data["models"].is_array() {
+            return Err("Claude Code could not list its available models".into());
+        }
+        Ok(claude_models(&data, model.as_deref()))
+    })
 }
 
 fn codex_subscription(value: &Value) -> bool {

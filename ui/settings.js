@@ -1,3 +1,4 @@
+import { listKeys } from "./picker.js";
 import { choiceField } from "./choice-field.js";
 import { agentLogo, $, esc, icon, call, providers, toast } from "./common.js";
 import { checkUpdates, updateStatus } from "./updates.js";
@@ -399,7 +400,7 @@ export function createSettings(ctx) {
         return shortcuts(val("send_key", "enter"));
       case "models":
         return (
-          `<div class="model-presets"><p class="pref-note">${L("Available models, reasoning effort and speed", "可用模型、推理強度與速度")}</p></div>` +
+          `<section class="model-presets" aria-label="${L("Available models, reasoning effort and speed", "可用模型、推理強度與速度")}"></section>` +
           `<h2 class="pref-section">${L("Defaults when the preset list is empty", "預設清單空白時使用")}</h2>` +
           form(
             "provider",
@@ -697,7 +698,7 @@ export function createSettings(ctx) {
           `<div class="pref-group">${t(group)}</div>${rows
             .map(
               ([id, title, glyph]) =>
-                `<button type="button" class="pref-link ${page === id && !query ? "current" : ""}" data-page="${attr(id)}">${
+                `<button type="button" class="pref-link ${page === id && !query ? "current" : ""}" data-page="${attr(id)}" ${page === id && !query ? 'aria-current="page"' : ""}>${
                   glyph === "repo"
                     ? repoPortrait(
                         s.repos.find((r) => r.id === id),
@@ -717,6 +718,14 @@ export function createSettings(ctx) {
         (r) => r[0] === id,
       )?.[1] || "General",
     );
+  const searchable =
+    ".pref-copy, .usage-totals dt, .usage-table th, .gh-status, .pref-note, .model-presets";
+  const matchTitle = (node) =>
+    node.matches(".model-presets")
+      ? node
+      : node.querySelector("h3, strong") || node;
+  const searchText = (node) =>
+    node.getAttribute("aria-label") || node.textContent;
   function paintBody(enter = false) {
     const b = el.querySelector(".pref-main");
     if (!b) return;
@@ -742,13 +751,9 @@ export function createSettings(ctx) {
             section,
             id === "agents" ? section : agentPage,
           );
-          const labels = [
-            ...tmp.querySelectorAll(
-              ".pref-copy, .usage-totals dt, .usage-table th, .gh-status, .pref-note",
-            ),
-          ]
-            .filter((r) => r.textContent.toLocaleLowerCase().includes(needle))
-            .map((r) => (r.querySelector("h3, strong") || r).textContent);
+          const labels = [...tmp.querySelectorAll(searchable)]
+            .filter((r) => searchText(r).toLocaleLowerCase().includes(needle))
+            .map((r) => searchText(matchTitle(r)));
           const title =
             pageTitle(id) +
             (section
@@ -759,11 +764,24 @@ export function createSettings(ctx) {
             : [];
         });
       });
-      b.innerHTML = `<h1>${t("Search settings")}</h1>${results.map(({ id, title, section, labels }) => `<button class="pref-result" data-page="${attr(id)}" data-target-tab="${attr(section || "")}"><strong>${esc(title)}</strong><span>${esc(labels.join(" · "))}</span>${icon("ChevronRight")}</button>`).join("") || `<p>${t("No matches.")}</p>`}`;
+      b.innerHTML = `<h1>${t("Search settings")}</h1>${
+        results
+          .map(
+            ({ id, title, section, labels }) =>
+              `<button type="button" class="pref-result" data-page="${attr(id)}" data-target-tab="${attr(section || "")}" data-match="${attr(labels[0] || "")}"><span><strong>${esc(title)}</strong>${labels.length ? `<small>${esc(labels.join(" · "))}</small>` : ""}</span>${icon("ChevronRight", 15)}</button>`,
+          )
+          .join("") ||
+        `<div class="pref-no-results"><p>${t("No matches.")}</p>${command("clear-search", L("Clear search", "清除搜尋"))}</div>`
+      }`;
+      el.querySelector("#settings-result-count").textContent = L(
+        `${results.length} results`,
+        `${results.length} 個結果`,
+      );
       restoreFocus();
       return;
     }
-    b.innerHTML = `<h1>${esc(pageTitle(page))}</h1>${content(page)}`;
+    el.querySelector("#settings-result-count").textContent = "";
+    b.innerHTML = `<h1 tabindex="-1">${esc(pageTitle(page))}</h1>${content(page)}`;
     const presetRoot = b.querySelector(".model-presets");
     if (presetRoot)
       mountModelPresets(presetRoot, s, (transform) => {
@@ -790,11 +808,23 @@ export function createSettings(ctx) {
     }
     if (!screen) return;
     const restoreFocus = rememberFocus(el);
-    el.innerHTML = `<div class="pref-shell"><aside class="pref-rail"><header data-tauri-drag-region>${command("back", t("Back"), "ArrowLeft")}</header><div class="pref-machine">${portrait(identity().profile?.avatar, machineName(), "Monitor")}${esc(machineName())}</div><label class="pref-search">${icon("Search", 16)}<input id="settings-search" value="${attr(query)}" placeholder="${t("Search settings")}"><kbd>⌘ F</kbd></label><nav>${nav()}</nav></aside><div class="pref-sheet"><div class="pref-titlebar" data-tauri-drag-region></div><main class="pref-scroll"><div class="pref-main"></div></main></div></div>`;
+    el.innerHTML = `<div class="pref-shell"><aside class="pref-rail"><header data-tauri-drag-region>${command("back", t("Back"), "ArrowLeft")}</header><div class="pref-machine">${portrait(identity().profile?.avatar, machineName(), "Monitor")}${esc(machineName())}</div><label class="pref-search">${icon("Search", 16)}<input id="settings-search" aria-label="${t("Search settings")}" autocomplete="off" value="${attr(query)}" placeholder="${t("Search settings")}"><kbd>⌘ F</kbd></label><nav>${nav()}</nav></aside><div class="pref-sheet"><div class="pref-titlebar" data-tauri-drag-region></div><main class="pref-scroll"><span id="settings-result-count" class="sr-only" role="status"></span><div class="pref-main"></div></main></div></div>`;
     paintBody(enter);
     el.querySelector("#settings-search").oninput = (e) => {
-      query = e.target.value;
+      query = e.target.value.trim();
+      const current = el.querySelector(
+        `.pref-link[data-page="${CSS.escape(page)}"]`,
+      );
+      current?.classList.toggle("current", !query);
+      if (query) current?.removeAttribute("aria-current");
+      else current?.setAttribute("aria-current", "page");
       paintBody();
+    };
+    el.querySelector(".pref-shell").onkeydown = (e) => {
+      if (query)
+        listKeys(e, el.querySelector("#settings-search"), [
+          ...el.querySelectorAll(".pref-result"),
+        ]);
     };
     restoreFocus();
   }
@@ -997,7 +1027,23 @@ export function createSettings(ctx) {
         query = "";
         shortcutQuery = "";
         paint(changed);
-        if (page === "shortcuts") el.querySelector("#shortcut-filter").focus();
+        if (b.matches(".pref-result")) {
+          const match = [...el.querySelectorAll(searchable)]
+            .map(matchTitle)
+            .find((node) => searchText(node) === b.dataset.match);
+          const destination = match || el.querySelector(".pref-main h1");
+          for (
+            let ancestor = destination.parentElement;
+            ancestor;
+            ancestor = ancestor.parentElement
+          ) {
+            if (ancestor.matches("details")) ancestor.open = true;
+          }
+          destination.tabIndex = -1;
+          destination.focus({ preventScroll: true });
+          destination.scrollIntoView({ block: "nearest" });
+        } else if (page === "shortcuts")
+          el.querySelector("#shortcut-filter").focus();
         return;
       }
       if (b.dataset.agent) {
@@ -1038,6 +1084,12 @@ export function createSettings(ctx) {
         return;
       }
       const x = b.dataset.x;
+      if (x === "clear-search") {
+        query = "";
+        paint();
+        el.querySelector("#settings-search").focus();
+        return;
+      }
       if (x === "check-agent") return await detectProviders();
       if (x === "reload-usage") return await loadUsage();
       if (x === "auto-agent") {
@@ -1153,6 +1205,7 @@ export function createSettings(ctx) {
         if (query) {
           query = "";
           paint();
+          el.querySelector("#settings-search").focus();
         } else if (
           page === "shortcuts" &&
           shortcutQuery &&
